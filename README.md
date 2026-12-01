@@ -69,6 +69,51 @@ Every bundle is self-contained: `alias-fetch.sh` finds the compiler beside
 itself and never downloads. The fetcher can also bootstrap a glue-only install
 from the loose binaries.
 
+### Minimal manual install (no installer)
+
+`alias-install.sh` insists on the whole glue set, but a POSIX-only setup needs
+just **four files** in one directory: `aliasc`, `alias.sh`, `alias-core.sh`,
+`alias-fetch.sh`. `${XDG_DATA_HOME:-~/.local/share}/aliasc` is the one location
+every activator finds unaided — `dash` cannot report its own path, so it has no
+other candidate.
+
+A release zip already bundles the compiler and the glue, so the install is a
+single download:
+
+```sh
+VER=0.2.3                      # match the release tag
+DIR="${XDG_DATA_HOME:-$HOME/.local/share}/aliasc"
+mkdir -p "$DIR"
+tmp=$(mktemp)
+curl -fL --retry 3 -o "$tmp" \
+  "https://github.com/dodorz/aliasc/releases/download/$VER/aliasc-x86_64-unknown-linux-musl.zip"
+unzip -o -d "$DIR" "$tmp"       # no unzip? python3 -m zipfile -e "$tmp" "$DIR"
+rm -f "$tmp"
+chmod +x "$DIR/aliasc" "$DIR/alias-fetch.sh"   # some extractors drop the mode
+
+mkdir -p ~/.config
+printf '[Common]\nhi=echo hello @1\n' > ~/.config/alias   # required
+```
+
+Then add one line to the profile:
+
+```sh
+. "${XDG_DATA_HOME:-$HOME/.local/share}/aliasc/alias.sh"
+```
+
+- Those four files are the whole POSIX minimum: `alias.fish` / `alias.nu` /
+  `alias.ps1` are per-shell activators, `alias-fallback.sh` is the degraded
+  parser used only when neither a compiler nor an artifact exists, and
+  `alias-install.sh` is the installer itself.
+- fish and nushell need one extra file (`alias.fish` / `alias.nu`); both fall
+  back to the same data directory.
+- The `-gnu` asset requires glibc ≥ 2.39 (Ubuntu 24.04+, Debian 13+). The
+  download path detects older hosts and swaps to musl, but the *bundled* path
+  does not, so pick the musl archive when in doubt.
+- Glue in another directory still works for bash/zsh (they self-locate);
+  `dash` then needs `ALIASC_LIB_DIR` exported. `aliasc` need not be on `PATH`
+  (the glue uses the copy beside it), but `aliasc run` does.
+
 ## The alias source
 
 `~/.config/alias` (override with `ALIAS_FILE`). Format: `name=body`, grouped

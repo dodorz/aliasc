@@ -63,6 +63,47 @@ cd aliasc
 
 每个 bundle 都自包含：`alias-fetch.sh` 会找到旁边的编译器，从不联网。
 
+### 最小手动安装（无需安装脚本）
+
+`alias-install.sh` 要求全量 glue，但只用 POSIX 系 shell 时，只需要**四个文件**
+放在同一个目录：`aliasc`、`alias.sh`、`alias-core.sh`、`alias-fetch.sh`。
+`${XDG_DATA_HOME:-~/.local/share}/aliasc` 是所有激活器都能自行找到的位置；
+`dash` 无法报告自己被 source 的路径，没有别的候选目录。
+
+release 的 zip 已经同时包含编译器与 glue，所以整个安装只需一次下载：
+
+```sh
+VER=0.2.3                      # 与 release tag 一致
+DIR="${XDG_DATA_HOME:-$HOME/.local/share}/aliasc"
+mkdir -p "$DIR"
+tmp=$(mktemp)
+curl -fL --retry 3 -o "$tmp" \
+  "https://github.com/dodorz/aliasc/releases/download/$VER/aliasc-x86_64-unknown-linux-musl.zip"
+unzip -o -d "$DIR" "$tmp"       # 没有 unzip？python3 -m zipfile -e "$tmp" "$DIR"
+rm -f "$tmp"
+chmod +x "$DIR/aliasc" "$DIR/alias-fetch.sh"   # 有些解压工具会丢执行位
+
+mkdir -p ~/.config
+printf '[Common]\nhi=echo hello @1\n' > ~/.config/alias   # 必须存在
+```
+
+然后往 profile 加一行：
+
+```sh
+. "${XDG_DATA_HOME:-$HOME/.local/share}/aliasc/alias.sh"
+```
+
+- 这四个文件就是 POSIX 的全部最小集：`alias.fish` / `alias.nu` / `alias.ps1`
+  是各 shell 的激活器，`alias-fallback.sh` 是在既无编译器也无产物时才启用的
+  降级解析器，`alias-install.sh` 则是安装脚本本身。
+- fish 和 nushell 各多需要一个文件（`alias.fish` / `alias.nu`），它们同样会
+  回落到该目录。
+- `-gnu` 资产要求 glibc ≥ 2.39（Ubuntu 24.04+、Debian 13+）。下载路径会自动
+  回退到 musl，但**自带编译器**的路径不会，所以拿不准就用 musl 归档。
+- glue 放在别的目录时 bash/zsh 仍可用（它们能自定位）；`dash` 则需要导出
+  `ALIASC_LIB_DIR`。`aliasc` 本身不必在 `PATH` 里（glue 用旁边那份），但
+  `aliasc run` 需要。
+
 ## 别名源文件
 
 `~/.config/alias`（可用 `ALIAS_FILE` 覆盖）。格式：`name=body`，按
