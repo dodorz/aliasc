@@ -112,7 +112,7 @@ A release zip already bundles the compiler and the glue, so the install is a
 single download:
 
 ```sh
-VER=0.2.3                      # match the release tag
+VER=0.3.0                      # match the release tag
 DIR="${XDG_DATA_HOME:-$HOME/.local/share}/aliasc"
 mkdir -p "$DIR"
 tmp=$(mktemp)

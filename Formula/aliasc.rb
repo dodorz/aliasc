@@ -1,7 +1,7 @@
 class Aliasc < Formula
   desc "Compile a small alias DSL into per-shell alias definitions (bash/zsh/fish/nushell/pwsh)"
   homepage "https://github.com/dodorz/aliasc"
-  version "0.2.3"
+  version "0.3.0"
   license "MIT"
 
   livecheck do
@@ -15,16 +15,16 @@ class Aliasc < Formula
   # The class-level URL doubles as the fallback brew requires so the formula
   # parses on every platform combination; unsupported ones bail in #install.
   url "https://github.com/dodorz/aliasc/releases/download/#{version}/aliasc-x86_64-unknown-linux-gnu.zip"
-  sha256 "a217cfd83633a774f15f62c2e59edb9a2e6fb03ba1f38a4605ccf13fce2741f3"
+  sha256 "53e0624ebfe565ff22ada3bce914cce429b76fc84c7bfaf4841f779187724af5"
 
   on_macos do
     on_arm do
       url "https://github.com/dodorz/aliasc/releases/download/#{version}/aliasc-aarch64-apple-darwin.zip"
-      sha256 "0a03b2adc143eac4bf7797d522d883aba18d13f2cb510bb9792053e0e49fa248"
+      sha256 "a17d46d00cfc5253c26a21557b5110d488044a465d03b9d63497fb443f140eb3"
     end
     on_intel do
       url "https://github.com/dodorz/aliasc/releases/download/#{version}/aliasc-x86_64-apple-darwin.zip"
-      sha256 "f7b3b088581d65cfb22ce8b1c0faf53e9ec3b5a52bb364615aef9e35caa6beda"
+      sha256 "f5e91cc252756818221c996b02910f2442a229c71e642a47f29ba5aaa0d459ad"
     end
   end
 

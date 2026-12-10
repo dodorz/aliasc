@@ -1,21 +1,21 @@
 {
     "$schema": "https://raw.githubusercontent.com/ScoopInstaller/Scoop/master/schema.json",
-    "version": "0.2.3",
+    "version": "0.3.0",
     "description": "Compile a small alias DSL into per-shell alias definitions (bash/zsh/fish/nushell/pwsh/cmd)",
     "homepage": "https://github.com/dodorz/aliasc",
     "license": "MIT",
     "architecture": {
         "32bit": {
-            "url": "https://github.com/dodorz/aliasc/releases/download/0.2.3/aliasc-i686-pc-windows-msvc.zip",
-            "hash": "439fc7161fdde46da8f4f1cf544709aea7ba504c1b77cc9e7117c75637182adf"
+            "url": "https://github.com/dodorz/aliasc/releases/download/0.3.0/aliasc-i686-pc-windows-msvc.zip",
+            "hash": "9adc22f1e4409856724acda92bc7cb259251fdcdc5d2a7b58823ffca175aabe1"
         },
         "64bit": {
-            "url": "https://github.com/dodorz/aliasc/releases/download/0.2.3/aliasc-x86_64-pc-windows-msvc.zip",
-            "hash": "d7a8084cf97899612636eac9a2e1512de14457dafe767220426e739261bdec71"
+            "url": "https://github.com/dodorz/aliasc/releases/download/0.3.0/aliasc-x86_64-pc-windows-msvc.zip",
+            "hash": "f430131bcefcb1c68c5be93c0f0a1a7b9d560ba2cfd9575aa747c951af82d9be"
         },
         "arm64": {
-            "url": "https://github.com/dodorz/aliasc/releases/download/0.2.3/aliasc-aarch64-pc-windows-msvc.zip",
-            "hash": "472f5fd249316cf70e8de5398ddac49bf09186567d87844bb7a4623f4f38a5e8"
+            "url": "https://github.com/dodorz/aliasc/releases/download/0.3.0/aliasc-aarch64-pc-windows-msvc.zip",
+            "hash": "3b70721a117f3f3a1841ceb1faa35cdff7220cb11e824cfde5e8fd6a54f00193"
         }
     },
     "bin": "aliasc.exe",

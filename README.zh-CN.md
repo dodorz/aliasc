@@ -104,7 +104,7 @@ cd aliasc
 release 的 zip 已经同时包含编译器与 glue，所以整个安装只需一次下载：
 
 ```sh
-VER=0.2.3                      # 与 release tag 一致
+VER=0.3.0                      # 与 release tag 一致
 DIR="${XDG_DATA_HOME:-$HOME/.local/share}/aliasc"
 mkdir -p "$DIR"
 tmp=$(mktemp)
