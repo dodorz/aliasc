@@ -163,7 +163,7 @@ jobs:
           mkdir -p "$stage"
           cp "target/${{ matrix.target }}/release/aliasc" "$stage/aliasc"
           cp alias.sh alias.fish alias.nu alias.ps1 \
-             alias-core.sh alias-fetch.sh alias-fallback.sh \
+             alias-fetch.sh alias-fallback.sh alias-fallback.ps1 \
              alias-install.sh "$stage/"
           chmod 0755 "$stage/aliasc" "$stage/alias-install.sh" "$stage/alias-fetch.sh"
           cp "$stage/aliasc" "${{ matrix.asset }}"
@@ -177,13 +177,15 @@ jobs:
           mkdir -p "$stage"
           cp "target/${{ matrix.target }}/release/aliasc" "$stage/aliasc"
           cp alias.sh alias.fish alias.nu alias.ps1 \
-             alias-core.sh alias-fetch.sh alias-fallback.sh \
+             alias-fetch.sh alias-fallback.sh alias-fallback.ps1 \
              alias-install.sh "$stage/"
           chmod 0755 "$stage/aliasc" "$stage/alias-install.sh" "$stage/alias-fetch.sh"
           cp "$stage/aliasc" "${{ matrix.asset }}"
 
       # A Windows bundle carries the executable plus the PowerShell glue only:
-      # alias.ps1 self-contained (no /bin/sh needed), alias-install.ps1 installs it.
+      # alias.ps1 hands the work to `aliasc init`, alias-fallback.ps1 covers a
+      # broken install, and alias-fetch.sh is the bootstrap for shells that
+      # provide `sh` (Git for Windows, WSL).
       - name: Assemble bundle (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -191,7 +193,7 @@ jobs:
           $stage = "bundle/${{ matrix.asset }}"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/aliasc.exe" (Join-Path $stage 'aliasc.exe')
-          foreach ($f in @('alias.ps1','alias-install.ps1')) {
+          foreach ($f in @('alias.ps1','alias-fallback.ps1','alias-install.ps1','alias-fetch.sh')) {
             Copy-Item $f (Join-Path $stage $f)
           }
           Copy-Item (Join-Path $stage 'aliasc.exe') "${{ matrix.asset }}.exe"

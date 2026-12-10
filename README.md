@@ -14,7 +14,7 @@ definitions — no DSL parser, no subprocess, no candidate probing at startup.
 
 ```
 ~/.config/alias   (one DSL file, all shells)
-        │  aliasc compile --shell <shell> --platform <platform>
+        │  aliasc init <shell>   (recompiles only when the manifest is stale)
         ▼
 ~/.cache/aliasc/alias.<shell>            ← what the shell actually loads
 ~/.cache/aliasc/alias.<shell>.manifest.json  ← freshness metadata
@@ -31,18 +31,48 @@ brew tap dodorz/aliasc https://github.com/dodorz/aliasc
 brew install aliasc
 ```
 
-The install puts the compiler and the glue scripts together in
-`$(brew --prefix)/opt/aliasc/libexec`, so everything — including recompiles
-after you edit the alias source — works offline. Add one line to your profile
-(the path follows upgrades automatically):
+`aliasc` lands on PATH (the glue lives in `$(brew --prefix)/opt/aliasc/libexec`
+next to it, so recompiles never need the network). Add ONE line to your profile —
+the compiler keeps the artifact fresh itself:
 
 ```sh
-# bash / zsh / sh
-. "$(brew --prefix)/opt/aliasc/libexec/alias.sh"
+# bash
+eval "$(aliasc init bash)"
+# zsh
+eval "$(aliasc init zsh)"
+# sh / dash
+eval "$(aliasc init posix)"
 ```
 
-fish: `source .../alias.fish` · nushell: `source .../alias.nu` ·
-PowerShell: `. .../alias.ps1`
+fish: `aliasc init fish | source` · PowerShell ($PROFILE):
+`Invoke-Expression (& aliasc init pwsh)`.
+
+nushell resolves `source` at parse time, so it cannot eval generated code or
+compile on demand. Run `aliasc init nu` once after installing (this writes
+`~/.cache/aliasc/alias.nu`), then put one line in `config.nu`:
+
+```nu
+source /path/to/aliasc/alias.nu
+```
+
+The dispatcher refreshes the artifact on every startup. Because nushell caches
+sourced files while parsing, edits land in the *next* session; `source
+~/.cache/aliasc/alias.nu` after `aliasc init nu` refreshes the current one.
+The nu artifact is pinned to `~/.cache/aliasc` (`ALIASC_CACHE_DIR` /
+`XDG_CACHE_HOME` do not apply to this backend).
+
+### Scoop (Windows)
+
+The repository also carries a Scoop manifest, so no tap is needed:
+
+```powershell
+scoop install https://raw.githubusercontent.com/dodorz/aliasc/master/Scoop/aliasc.json
+# then, in $PROFILE:
+Invoke-Expression (& aliasc init pwsh)
+```
+
+`scoop install aliasc` works too once the manifest is added to a bucket. The
+manifest tracks `checksums.txt` through `autoupdate`.
 
 ### Release bundle (any platform, no package manager)
 
@@ -63,7 +93,7 @@ cd aliasc
 
 `./alias-install.sh --no-compiler` installs the glue only; the fetcher then
 downloads the binary on first shell startup. Bare binaries are also published
-beside the zips (used by the bootstrap path and Scoop manifests).
+beside the zips (used by the bootstrap path and the Scoop manifest).
 
 Every bundle is self-contained: `alias-fetch.sh` finds the compiler beside
 itself and never downloads. The fetcher can also bootstrap a glue-only install
@@ -72,10 +102,11 @@ from the loose binaries.
 ### Minimal manual install (no installer)
 
 `alias-install.sh` insists on the whole glue set, but a POSIX-only setup needs
-just **four files** in one directory: `aliasc`, `alias.sh`, `alias-core.sh`,
-`alias-fetch.sh`. `${XDG_DATA_HOME:-~/.local/share}/aliasc` is the one location
-every activator finds unaided — `dash` cannot report its own path, so it has no
-other candidate.
+just **three files** in one directory: `aliasc`, `alias.sh`, `alias-fetch.sh`
+(add `alias-fallback.sh` for the no-compiler fallback). All the dispatch logic
+is inside the binary — `${XDG_DATA_HOME:-~/.local/share}/aliasc` is the one
+location every dispatcher finds unaided, because `dash` cannot report its own
+path and has no other candidate.
 
 A release zip already bundles the compiler and the glue, so the install is a
 single download:
@@ -101,10 +132,11 @@ Then add one line to the profile:
 . "${XDG_DATA_HOME:-$HOME/.local/share}/aliasc/alias.sh"
 ```
 
-- Those four files are the whole POSIX minimum: `alias.fish` / `alias.nu` /
-  `alias.ps1` are per-shell activators, `alias-fallback.sh` is the degraded
-  parser used only when neither a compiler nor an artifact exists, and
-  `alias-install.sh` is the installer itself.
+- Those files are the whole POSIX minimum: `alias.fish` / `alias.nu` /
+  `alias.ps1` are per-shell dispatchers, `alias-fallback.sh` /
+  `alias-fallback.ps1` are the degraded parsers used only when neither a
+  compiler nor an artifact exists, and `alias-install.sh` is the installer
+  itself.
 - fish and nushell need one extra file (`alias.fish` / `alias.nu`); both fall
   back to the same data directory.
 - The `-gnu` asset requires glibc ≥ 2.39 (Ubuntu 24.04+, Debian 13+). The
@@ -192,7 +224,16 @@ aliasc list --shell bash --platform linux --source ...        # names (--format 
 aliasc search --shell bash --platform linux --source ... proxy
 aliasc explain --shell bash --platform linux --source ... pkg  # what an alias expands to
 aliasc run update -- --deep            # execute a definition outside any shell
+aliasc init bash                       # print the profile code (refresh artifact first)
 ```
+
+`aliasc init <shell>` is the single entry point the profile uses: it resolves
+the target context, compares the manifest against the compiler version, tracked
+input mtimes and output hashes, recompiles only when something changed, and
+prints shell-specific loading code (plus a diagnostic-free stdout — the output
+is eval-ed). `--print-artifact-path` prints just the artifact path, `--force`
+recompiles unconditionally, and `--source` / `--cache-dir` / `--platform` /
+`--distro` / `--environment` override the defaults.
 
 ### Running aliases outside the shell
 
@@ -223,37 +264,47 @@ context, tracked inputs (mtimes), and content hashes.
 
 ## Shell integration
 
-Exactly one file per shell is sourced from the profile; it loads the cached
-artifact into the **current session** and drops definitions from the previous
-generation first:
+The profile line is a single `aliasc init <shell>` — except in nushell, whose
+parser resolves `source` before running the file. The compiler checks the
+manifest (target context, compiler version, tracked input mtimes, output hashes),
+recompiles only when something changed, and prints the code that loads the cached
+artifact. Startup costs one binary invocation — the old
+`sh` + `awk` + `find` pipeline is gone. Definitions from the previous
+generation are dropped before the new artifact is sourced.
 
 | Shell | Profile line | Artifact |
 | --- | --- | --- |
-| sh, bash, zsh, dash | `. /path/to/aliasc/alias.sh` | `alias.posix` |
-| fish | `source /path/to/aliasc/alias.fish` | `alias.fish` |
-| nushell | `source /path/to/aliasc/alias.nu` | `alias.nu` |
-| PowerShell 5.1 / 7+ | `. /path/to/aliasc/alias.ps1` | `alias.pwsh` |
+| bash | `eval "$(aliasc init bash)"` | `alias.bash` |
+| zsh | `eval "$(aliasc init zsh)"` | `alias.zsh` |
+| sh, dash | `eval "$(aliasc init posix)"` | `alias.posix` |
+| fish | `aliasc init fish \| source` | `alias.fish` |
+| nushell | `source /path/to/aliasc/alias.nu` (after `aliasc init nu` once) | `~/.cache/aliasc/alias.nu` |
+| PowerShell 5.1 / 7+ | `Invoke-Expression (& aliasc init pwsh)` | `alias.pwsh.ps1` |
+| cmd.exe + Clink | `aliasc init cmd > "%LOCALAPPDATA%\clink\aliasc.lua"` (once) | `alias.cmd` + `aliasc-runtime.cmd` + `alias.lua` |
 
-The glue files (below) must stay together in one directory; each activator
-finds its siblings beside itself, falling back to
-`${XDG_DATA_HOME:-~/.local/share}/aliasc` (set `ALIASC_LIB_DIR` to win
-outright). Under dash, which cannot report the sourced path, only the
-data-directory candidate works — install the glue there or export
-`ALIASC_LIB_DIR`.
+`aliasc init` writes nothing to stdout when it fails: the output is eval-ed, so
+a half-printed snippet must never execute. Diagnostics and compile notes go to
+stderr, which stays connected.
 
 ### The glue
 
+Package managers (`brew`, `scoop`, `cargo`) put `aliasc` on PATH and need none
+of these for the happy path; they exist for release bundles and bootstrap
+installs. Every dispatcher finds the compiler beside itself, then on PATH, then
+through the fetcher.
+
 | File | Role |
 | --- | --- |
-| `alias.sh` / `alias.fish` / `alias.nu` / `alias.ps1` | Per-shell activators: fetch → staleness check → load the artifact into the current session. Loading is shell-private, hence one file each. |
-| `alias-core.sh` | Shared POSIX core: locate the compiler, decide freshness from the manifest, compile, print the artifact path on stdout. Loads nothing itself. |
-| `alias-fetch.sh` | Downloader: reports `--print-binary-path`, downloads the platform-matched binary (with glibc/musl detection, wget fallback) when missing, caches it under `${XDG_CACHE_HOME:-~/.cache}/aliasc/bin`. |
-| `alias-fallback.sh` | POSIX-only degraded parser: when no compiler can be obtained *and* no artifact exists, parses the DSL with pure `sh` so a broken network never leaves the shell without aliases. |
+| `alias.sh` / `alias.fish` / `alias.nu` / `alias.ps1` | Per-shell dispatchers: run `aliasc init <shell>` and source/eval its stdout; fall back to the last good artifact or the degraded parser when no compiler can be reached. |
+| `alias-fetch.sh` | Bootstrap downloader only: reports `--print-binary-path`, downloads the platform-matched binary (glibc/musl detection, curl→wget fallback) and caches it under `${XDG_CACHE_HOME:-~/.cache}/aliasc/bin`. |
+| `alias-fallback.sh` | POSIX-only degraded parser, used when no compiler *and* no artifact exists. |
+| `alias-fallback.ps1` | The PowerShell equivalent for 5.1/7+: sections, `include`, multi-line bodies, `FirstAvailable`, `SetEnv`/`UnsetEnv`/`WithEnv`, single commands, pipelines, `${ENV}`, `@N`/`@*`, `\cmd`. |
 | `alias-install.sh` / `alias-install.ps1` | Bundle installers: copy the glue (and bundled compiler) into one directory and write the activation line; `--uninstall` restores the profile byte-for-byte. |
 
-`alias.ps1` cannot assume `/bin/sh`, so it performs the core/fetcher steps
-itself in PowerShell (`ALIASC_BINARY` skips fetching entirely); the fish/nu
-activators just call `alias-core.sh` through `sh`.
+The dispatchers look beside themselves then at
+`${XDG_DATA_HOME:-~/.local/share}/aliasc` (`ALIASC_LIB_DIR` wins outright).
+Under dash, which cannot report the sourced path, only the data-directory
+install works.
 
 ### Degraded paths
 
@@ -261,11 +312,15 @@ activators just call `alias-core.sh` through `sh`.
 | --- | --- | --- |
 | Compiler present, artifact fresh | load artifact | load artifact |
 | Compiler present, artifact stale | recompile, then load | recompile, then load |
-| Download fails, artifact exists | reuse artifact | reuse artifact |
-| Download fails, no artifact | `alias-fallback.sh` parses the DSL | error, no aliases |
+| Compiler missing, artifact exists | reuse the last good artifact | reuse the last good artifact |
+| Compiler missing, no artifact | `alias-fallback.sh` parses the DSL | PowerShell: `alias-fallback.ps1`; fish/nu: error, no aliases |
 
-Only POSIX degrades into a parser: the fallback works by `eval`-ing POSIX
-function bodies, which the other shells cannot consume.
+`cmd.exe` has no `eval`, so `aliasc init cmd` prints a Clink stub that loads the
+generated `alias.lua`. The Lua hook rewrites an alias name into
+`call "<runtime>" NAME …` before Clink executes the line; plain cmd.exe users
+can instead run `doskey /macrofile="<path from --print-artifact-path>"`. The Lua
+alias list is baked in at compile time, so re-run the stub after editing the
+alias source.
 
 ## Bypassing an alias
 
@@ -292,8 +347,8 @@ use `aliasc run` — see [Running aliases outside the shell](#running-aliases-ou
 | `ALIASDSL_NOLOAD=1` | Activators exit without loading (for one-off tests) |
 | `ALIASC_CACHE_DIR` | Artifact cache (default `${XDG_CACHE_HOME:-~/.cache}/aliasc`) |
 | `ALIASC_LIB_DIR` | Directory holding the glue (activators normally locate it themselves) |
-| `ALIASC_CORE`, `ALIASC_FALLBACK`, `ALIASC_FETCHER` | Explicit paths for the core, fallback parser, fetcher |
-| `ALIASC_BINARY` | Use this existing compiler; skip downloading (PowerShell activator) |
+| `ALIASC_FALLBACK`, `ALIASC_FETCHER` | Explicit paths for the fallback parser and the bootstrap fetcher |
+| `ALIASC_BINARY` | Use this existing compiler; skips the PATH/side-by-side/fetcher search |
 | `ALIASC_BINARY_CACHE_DIR` | Compiler download cache (default `.../aliasc/bin`) |
 | `ALIASC_REPOSITORY`, `ALIASC_RELEASE` | Download source (default `dodorz/aliasc`, `latest`) |
 | `ALIASC_PLATFORM` | Platform override for the PowerShell activator |

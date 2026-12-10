@@ -13,7 +13,7 @@ bash、zsh、sh/dash、fish、nushell、PowerShell 和 cmd。
 
 ```
 ~/.config/alias   （一份 DSL 文件，所有 shell 共用）
-        │  aliasc compile --shell <shell> --platform <platform>
+        │  aliasc init <shell>   （仅当 manifest 过期时才重编译）
         ▼
 ~/.cache/aliasc/alias.<shell>                 ← shell 实际加载的文件
 ~/.cache/aliasc/alias.<shell>.manifest.json   ← 新鲜度元数据
@@ -30,17 +30,47 @@ brew tap dodorz/aliasc https://github.com/dodorz/aliasc
 brew install aliasc
 ```
 
-安装会把编译器和 glue 脚本一起放进 `$(brew --prefix)/opt/aliasc/libexec`，
-因此一切——包括你修改别名源后的重新编译——都完全离线。往 profile 加一行
-（路径随升级自动更新）：
+`aliasc` 会被 link 进 PATH，glue 脚本留在旁边的
+`$(brew --prefix)/opt/aliasc/libexec`，所以重新编译永远不需要联网。往 profile
+加**一行**即可——工件的新鲜度由编译器自己维护：
 
 ```sh
-# bash / zsh / sh
-. "$(brew --prefix)/opt/aliasc/libexec/alias.sh"
+# bash
+eval "$(aliasc init bash)"
+# zsh
+eval "$(aliasc init zsh)"
+# sh / dash
+eval "$(aliasc init posix)"
 ```
 
-fish：`source .../alias.fish` · nushell：`source .../alias.nu` ·
-PowerShell：`. .../alias.ps1`
+fish：`aliasc init fish | source` · PowerShell（$PROFILE）：
+`Invoke-Expression (& aliasc init pwsh)`。
+
+nushell 在**解析期**解析 `source`，既不能 eval 生成的代码，也不能按需编译。
+安装后先跑一次 `aliasc init nu`（会写出 `~/.cache/aliasc/alias.nu`），然后在
+`config.nu` 里加一行：
+
+```nu
+source /path/to/aliasc/alias.nu
+```
+
+调度脚本每次启动都会刷新工件。由于 nushell 在解析时缓存被 source 的文件，
+修改会在**下一次**会话生效；先 `aliasc init nu` 再
+`source ~/.cache/aliasc/alias.nu` 可刷新当前会话。nu 工件固定写在
+`~/.cache/aliasc`（对 nu 后端 `ALIASC_CACHE_DIR` / `XDG_CACHE_HOME` 不生效）。
+
+### Scoop（Windows）
+
+仓库自带 Scoop manifest，无需额外 tap：
+
+```powershell
+scoop install https://raw.githubusercontent.com/dodorz/aliasc/master/Scoop/aliasc.json
+# 然后在 $PROFILE 里：
+Invoke-Expression (& aliasc init pwsh)
+```
+
+把 manifest 加进某个 bucket 后也可以用 `scoop install aliasc`。manifest 通过
+`autoupdate` 跟随 `checksums.txt`。
 
 ### Release bundle（任意平台，无包管理器）
 
@@ -65,10 +95,11 @@ cd aliasc
 
 ### 最小手动安装（无需安装脚本）
 
-`alias-install.sh` 要求全量 glue，但只用 POSIX 系 shell 时，只需要**四个文件**
-放在同一个目录：`aliasc`、`alias.sh`、`alias-core.sh`、`alias-fetch.sh`。
-`${XDG_DATA_HOME:-~/.local/share}/aliasc` 是所有激活器都能自行找到的位置；
-`dash` 无法报告自己被 source 的路径，没有别的候选目录。
+`alias-install.sh` 要求全量 glue，但只用 POSIX 系 shell 时，只需要**三个文件**
+放在同一个目录：`aliasc`、`alias.sh`、`alias-fetch.sh`（要无编译器兜底再加
+`alias-fallback.sh`）。调度逻辑全在二进制里；`${XDG_DATA_HOME:-~/.local/share}/aliasc`
+是所有调度脚本唯一能自行找到的位置——`dash` 无法报告自己被 source 的路径，
+没有别的候选目录。
 
 release 的 zip 已经同时包含编译器与 glue，所以整个安装只需一次下载：
 
@@ -93,9 +124,9 @@ printf '[Common]\nhi=echo hello @1\n' > ~/.config/alias   # 必须存在
 . "${XDG_DATA_HOME:-$HOME/.local/share}/aliasc/alias.sh"
 ```
 
-- 这四个文件就是 POSIX 的全部最小集：`alias.fish` / `alias.nu` / `alias.ps1`
-  是各 shell 的激活器，`alias-fallback.sh` 是在既无编译器也无产物时才启用的
-  降级解析器，`alias-install.sh` 则是安装脚本本身。
+- 这几个文件就是 POSIX 的全部最小集：`alias.fish` / `alias.nu` / `alias.ps1`
+  是各 shell 的调度脚本，`alias-fallback.sh` / `alias-fallback.ps1` 是在既无
+  编译器也无产物时才启用的降级解析器，`alias-install.sh` 则是安装脚本本身。
 - fish 和 nushell 各多需要一个文件（`alias.fish` / `alias.nu`），它们同样会
   回落到该目录。
 - `-gnu` 资产要求 glibc ≥ 2.39（Ubuntu 24.04+、Debian 13+）。下载路径会自动
@@ -177,7 +208,14 @@ aliasc list --shell bash --platform linux --source ...        # 名字（--forma
 aliasc search --shell bash --platform linux --source ... proxy
 aliasc explain --shell bash --platform linux --source ... pkg  # 某个别名展开成什么
 aliasc run update -- --deep            # 在任何 shell 之外执行某个定义
+aliasc init bash                       # 打印 profile 用的代码（先刷新工件）
 ```
+
+`aliasc init <shell>` 是 profile 使用的唯一入口：解析目标上下文，用编译器
+版本、被跟踪输入的 mtime、输出内容哈希比对 manifest，只在有变化时重编译，
+然后打印该 shell 的加载代码（stdout 干净——它会被 eval）。`--print-artifact-path`
+只打印工件路径，`--force` 无条件重编译，`--source` / `--cache-dir` /
+`--platform` / `--distro` / `--environment` 覆盖默认值。
 
 ### 在 shell 之外运行别名
 
@@ -206,35 +244,42 @@ sudo "$(command -v aliasc)" run backup   # 当 brew bin 不在 sudo 的 secure_p
 
 ## Shell 集成
 
-每个 shell 的 profile 只 source 一个文件；它把缓存的工件加载进**当前会话**，
-并先清除上一代定义：
+profile 行就是一条 `aliasc init <shell>`（nushell 例外：它的解析器在运行文件
+之前就解析 `source`）。编译器检查 manifest（目标上下文、
+编译器版本、被跟踪输入的 mtime、输出哈希），只在有变化时重编译，然后打印
+加载缓存工件的代码。每次启动只多一次二进制调用——旧的 `sh` + `awk` + `find`
+管线已经消失。新工件被 source 前会先清除上一代定义。
 
 | Shell | profile 行 | 工件 |
 | --- | --- | --- |
-| sh, bash, zsh, dash | `. /path/to/aliasc/alias.sh` | `alias.posix` |
-| fish | `source /path/to/aliasc/alias.fish` | `alias.fish` |
-| nushell | `source /path/to/aliasc/alias.nu` | `alias.nu` |
-| PowerShell 5.1 / 7+ | `. /path/to/aliasc/alias.ps1` | `alias.pwsh` |
+| bash | `eval "$(aliasc init bash)"` | `alias.bash` |
+| zsh | `eval "$(aliasc init zsh)"` | `alias.zsh` |
+| sh、dash | `eval "$(aliasc init posix)"` | `alias.posix` |
+| fish | `aliasc init fish \| source` | `alias.fish` |
+| nushell | `source /path/to/aliasc/alias.nu`（先跑一次 `aliasc init nu`） | `~/.cache/aliasc/alias.nu` |
+| PowerShell 5.1 / 7+ | `Invoke-Expression (& aliasc init pwsh)` | `alias.pwsh.ps1` |
+| cmd.exe + Clink | `aliasc init cmd > "%LOCALAPPDATA%\clink\aliasc.lua"`（一次性） | `alias.cmd` + `aliasc-runtime.cmd` + `alias.lua` |
 
-glue 文件（见下）必须放在同一个目录；每个 activator 优先找同目录的兄弟
-文件，找不到再退到 `${XDG_DATA_HOME:-~/.local/share}/aliasc`（设
-`ALIASC_LIB_DIR` 直接指定）。dash 无法报告被 source 的路径，所以从 dash 直接
-source 时只有数据目录候选有效——把 glue 装在那里，或 export
-`ALIASC_LIB_DIR`。
+`aliasc init` 失败时 stdout 为空：它会被 eval，半截代码绝不能被执行的。
+诊断和编译提示走 stderr，保持可见。
 
 ### glue 脚本
 
+包管理器（`brew`、`scoop`、`cargo`）会把 `aliasc` 放进 PATH，正常路径根本
+用不到这些文件；它们是为 release bundle 和引导式安装保留的。每个调度脚本
+按“同目录 → PATH → fetcher”的顺序找编译器。
+
 | 文件 | 职责 |
 | --- | --- |
-| `alias.sh` / `alias.fish` / `alias.nu` / `alias.ps1` | 各 shell 的 activator：fetch → 新鲜度检查 → 把工件加载进当前会话。加载是 shell 私有的，所以每个 shell 一个文件。 |
-| `alias-core.sh` | 共享 POSIX 核心：定位编译器、按 manifest 判断新鲜度、编译、把工件路径打到 stdout。自己从不加载任何东西。 |
-| `alias-fetch.sh` | 下载器：`--print-binary-path` 报告缓存路径；缺失时下载匹配平台的二进制（带 glibc/musl 检测、wget 兜底），缓存在 `${XDG_CACHE_HOME:-~/.cache}/aliasc/bin`。 |
-| `alias-fallback.sh` | 仅 POSIX 的降级解析器：既拿不到编译器也没有工件时，用纯 `sh` 解析 DSL，保证断网也不会让 shell 失去别名。 |
+| `alias.sh` / `alias.fish` / `alias.nu` / `alias.ps1` | 各 shell 的调度脚本：运行 `aliasc init <shell>` 并 source/eval 其 stdout；拿不到编译器时复用上一份好工件，再不行才用降级解析器。 |
+| `alias-fetch.sh` | 只负责引导下载：`--print-binary-path` 报告缓存路径；缺失时下载匹配平台的二进制（glibc/musl 检测、curl→wget 兜底），缓存在 `${XDG_CACHE_HOME:-~/.cache}/aliasc/bin`。 |
+| `alias-fallback.sh` | 仅 POSIX 的降级解析器：既无编译器又无工件时使用。 |
+| `alias-fallback.ps1` | PowerShell 5.1/7+ 的同类降级解析器：生效段、`include`、多行函数体、`FirstAvailable`、`SetEnv`/`UnsetEnv`/`WithEnv`、单命令、管道、`${ENV}`、`@N`/`@*`、`\cmd`。 |
 | `alias-install.sh` / `alias-install.ps1` | bundle 安装器：把 glue（连同 bundle 内编译器）拷进一个目录并写激活行；`--uninstall` 逐字节还原 profile。 |
 
-`alias.ps1` 不能依赖 `/bin/sh`，所以它在 PowerShell 里自行完成 core/fetcher
-步骤（设 `ALIASC_BINARY` 可完全跳过下载）；fish/nu 的 activator 直接通过
-`sh` 调 `alias-core.sh`。
+调度脚本先找同目录，再退到 `${XDG_DATA_HOME:-~/.local/share}/aliasc`（设
+`ALIASC_LIB_DIR` 直接指定）。dash 无法报告被 source 的路径，只有数据目录
+安装有效。
 
 ### 降级路径
 
@@ -242,11 +287,14 @@ source 时只有数据目录候选有效——把 glue 装在那里，或 export
 | --- | --- | --- |
 | 编译器在、工件新鲜 | 加载工件 | 加载工件 |
 | 编译器在、工件过期 | 重编译后加载 | 重编译后加载 |
-| 下载失败、有工件 | 复用工件 | 复用工件 |
-| 下载失败、无工件 | `alias-fallback.sh` 解析 DSL | 报错，不加载别名 |
+| 编译器缺失、有工件 | 复用上一份好工件 | 复用上一份好工件 |
+| 编译器缺失、无工件 | `alias-fallback.sh` 解析 DSL | PowerShell 用 `alias-fallback.ps1`；fish/nu 报错、不加载 |
 
-只有 POSIX 会降级成解析器：fallback 靠 `eval` POSIX 函数体工作，其他 shell
-无法消费。
+`cmd.exe` 没有 `eval`，所以 `aliasc init cmd` 打印一个 Clink 桩，用来加载
+生成的 `alias.lua`。Lua 钩子在 Clink 执行命令前把别名改写成
+`call "<runtime>" NAME …`；不用 Clink 的纯 cmd 用户可改用
+`doskey /macrofile="<--print-artifact-path 给出的路径>"`。Lua 里的别名表在
+编译期写入，所以改完别名源要重跑一次这个桩。
 
 ## 绕过别名
 
@@ -272,8 +320,8 @@ raw ls --all      # 运行外部 ls，忽略别名
 | `ALIASDSL_NOLOAD=1` | activator 直接退出、不加载（用于一次性测试） |
 | `ALIASC_CACHE_DIR` | 工件缓存（默认 `${XDG_CACHE_HOME:-~/.cache}/aliasc`） |
 | `ALIASC_LIB_DIR` | glue 所在目录（activator 通常自行定位） |
-| `ALIASC_CORE`、`ALIASC_FALLBACK`、`ALIASC_FETCHER` | 显式指定核心、fallback 解析器、fetcher 路径 |
-| `ALIASC_BINARY` | 使用现有编译器，跳过下载（PowerShell activator） |
+| `ALIASC_FALLBACK`、`ALIASC_FETCHER` | 显式指定 fallback 解析器、引导 fetcher 路径 |
+| `ALIASC_BINARY` | 使用现有编译器；跳过 PATH/同目录/fetcher 的查找 |
 | `ALIASC_BINARY_CACHE_DIR` | 编译器下载缓存（默认 `.../aliasc/bin`） |
 | `ALIASC_REPOSITORY`、`ALIASC_RELEASE` | 下载源（默认 `dodorz/aliasc`、`latest`） |
 | `ALIASC_PLATFORM` | PowerShell activator 的平台覆盖 |

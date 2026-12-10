@@ -41,7 +41,7 @@ if ($PSCommandPath) {
 
 # Every glue file is installed even on Windows: the POSIX ones are tiny and let
 # the same directory serve Git for Windows, WSL, or a dual-boot checkout.
-$glueFiles = @('alias.sh', 'alias.fish', 'alias.nu', 'alias.ps1', 'alias-core.sh', 'alias-fetch.sh', 'alias-fallback.sh', 'alias-install.sh')
+$glueFiles = @('alias.sh', 'alias.fish', 'alias.nu', 'alias.ps1', 'alias-fetch.sh', 'alias-fallback.sh', 'alias-fallback.ps1', 'alias-install.sh')
 
 if (-not (Test-Path -LiteralPath (Join-Path $bundleDir 'alias.ps1') -PathType Leaf)) {
     Fail "bundle is incomplete: missing $(Join-Path $bundleDir 'alias.ps1')"
@@ -110,7 +110,7 @@ if ((Test-Path -LiteralPath $Dir -PathType Container) -and -not $Force) {
 }
 
 if ($DryRun) {
-    Note "would install to $Dir:"
+    Note "would install to ${Dir}:"
     foreach ($f in $glueFiles) { Note "  $f" }
     if ($compiler) { Note "  $(Split-Path -Leaf $compiler)" }
     Note "would activate with: $Dir/$activator"

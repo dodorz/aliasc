@@ -1,18 +1,30 @@
 #!/usr/bin/env nu
 # alias.nu - nushell activator.
 #
-# Responsibility: put the generated aliases into the CURRENT nushell session.
-# The shell-agnostic work (fetch compiler, staleness check, compile) is done by
-# alias-core.sh through `sh`; this file only sources the artifact.
+# Responsibility: refresh the nushell artifact and source it into the CURRENT
+# session.
 #
-# There is no nushell fallback parser: the POSIX fallback works by eval-ing
-# POSIX function bodies, which nushell cannot consume.
+# Unlike the other shells this file cannot eval generated code: nushell resolves
+# `source` at *parse* time and caches the file, so the path must be a literal
+# and the file must already exist. The nu artifact is therefore pinned to
+# `~/.cache/aliasc/alias.nu` (ALIASC_CACHE_DIR / XDG_CACHE_HOME do not apply to
+# the nu backend, which does not matter because init can always write there).
+# Because the file is read at parse time, definitions refreshed here take effect
+# in the NEXT session; run `aliasc init nu` then `source ~/.cache/aliasc/alias.nu`
+# to refresh the current one.
+#
+# Find order: ALIASC_BINARY, compiler beside this file, `aliasc` on PATH, then
+# the bundled fetcher as a bootstrap. There is no nushell fallback parser.
 #
 # Install it yourself from config.nu:  source /path/to/aliasc/alias.nu
 
 if (($env.ALIASDSL_NOLOAD? | default '') == '1') {
     return
 }
+
+# Parse-time literal for `source`; must match what init writes below.
+const artifact = "~/.cache/aliasc/alias.nu"
+let cache_dir = ($env.HOME | path join '.cache' 'aliasc')
 
 # These scripts are installed by hand, so look next to this file first instead
 # of assuming a fixed install prefix.
@@ -28,37 +40,34 @@ let self_dir = (
 )
 
 let found = ([$self_dir $data_dir]
-    | where {|d| $d != '' and (($d | path join alias-core.sh) | path exists) }
+    | where {|d| $d != '' and (($d | path join alias-fetch.sh) | path exists) }
     | first | default '')
 let lib_dir = ($env.ALIASC_LIB_DIR? | default (if $found == '' { $data_dir } else { $found }))
-let core = ($env.ALIASC_CORE? | default ($lib_dir | path join alias-core.sh))
-let cache_dir = ($env.ALIASC_CACHE_DIR? | default ((if ('XDG_CACHE_HOME' in $env) { $env.XDG_CACHE_HOME } else { $env.HOME | path join .cache }) | path join aliasc))
 let source_file = ($env.ALIAS_FILE? | default ($env.HOME | path join .config/alias))
+let fetcher = ($env.ALIASC_FETCHER? | default ($lib_dir | path join alias-fetch.sh))
 
-if not ($source_file | path exists) {
-    print --stderr $"aliasc: alias source is missing: ($source_file)"
-    return
-}
-if not ($core | path exists) {
-    print --stderr $"aliasc: core not found: ($core)"
-    return
-}
-if (which ^sh | is-empty) {
-    print --stderr $"aliasc: 'sh' is required to run ($core)"
-    return
-}
+# Compiler: ALIASC_BINARY, beside the glue, PATH, then the bootstrap fetcher.
+let bundled = ([($lib_dir | path join aliasc) ($lib_dir | path join aliasc.exe)]
+    | where {|p| $p | path exists }
+    | first | default '')
+let on_path = (try { which aliasc | get path | first } catch { '' } | default '')
+let fetched = (
+    if $bundled == '' and $on_path == '' and ($fetcher | path exists) {
+        ^sh $fetcher | complete | ignore
+        (^sh $fetcher --print-binary-path | complete | get stdout | str trim)
+    } else { '' }
+)
+let from_env = ($env.ALIASC_BINARY? | default '')
+let compiler = (if $from_env != '' { $from_env } else if $bundled != '' { $bundled } else if $on_path != '' { $on_path } else { $fetched })
 
-let fetcher_args = (if (($env.ALIASC_FETCHER? | default '') | is-empty) { [] } else { [--fetcher $env.ALIASC_FETCHER] })
-let artifact = (^sh $core --shell nu --source $source_file --cache-dir $cache_dir ...$fetcher_args | complete)
-if $artifact.exit_code != 0 {
-    print --stderr "aliasc: no nu artifact available; aliases are not loaded"
-    return
-}
-
-let path = ($artifact.stdout | str trim)
-if not ($path | path exists) {
-    print --stderr "aliasc: no nu artifact available; aliases are not loaded"
-    return
+if $compiler != '' and ($compiler | path exists) {
+    let run = (^$compiler init nu --source $source_file --cache-dir $cache_dir | complete)
+    if $run.exit_code != 0 {
+        print --stderr ($run.stderr | str trim)
+    }
+} else {
+    print --stderr 'aliasc: init failed; using the previous artifact'
 }
 
-source $path
+# Fails at parse time when no artifact exists yet: run `aliasc init nu` once.
+source $artifact

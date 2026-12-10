@@ -8,7 +8,7 @@
 # If an `aliasc` (or `aliasc.exe`) executable sits next to this script, that
 # bundled compiler is used as-is and nothing is downloaded.
 #
-# Companion: alias-core.sh (compile) and alias.sh / .fish / .nu (load).
+# Companion: alias.sh / .fish / .nu / .ps1 (dispatch) and alias-fallback.* (degraded).
 #
 # Usage:
 #   alias-fetch.sh [OPTIONS] [-- COMMAND...]

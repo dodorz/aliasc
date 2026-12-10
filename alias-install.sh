@@ -68,7 +68,7 @@ self_dir=${self%/*}
 resolved=$(readlink -f "$self" 2>/dev/null) || resolved=
 [ -n "$resolved" ] && self_dir=${resolved%/*}
 
-for needed in alias.sh alias-core.sh alias-fetch.sh alias-fallback.sh; do
+for needed in alias.sh alias-fetch.sh alias-fallback.sh alias-fallback.ps1; do
     [ -f "$self_dir/$needed" ] || fail "bundle is incomplete: missing $self_dir/$needed"
 done
 
@@ -98,9 +98,9 @@ esac
 
 : "${install_dir:=${XDG_DATA_HOME:-$HOME/.local/share}/aliasc}"
 
-# A fish/nu install still needs the POSIX core and fetcher, so every glue file
-# is always installed; only the activation line differs.
-glue_files="alias.sh alias.fish alias.nu alias.ps1 alias-core.sh alias-fetch.sh alias-fallback.sh"
+# A fish/nu/pwsh install still needs the fetcher and the fallbacks, so every
+# glue file is always installed; only the activation line differs.
+glue_files="alias.sh alias.fish alias.nu alias.ps1 alias-fetch.sh alias-fallback.sh alias-fallback.ps1"
 
 compiler=
 for candidate in aliasc aliasc.exe; do
@@ -195,6 +195,16 @@ else
         chmod 0755 "$install_dir/$(basename "$compiler")" || fail "cannot mark the compiler executable"
     fi
     chmod 0755 "$install_dir/alias-fetch.sh" "$install_dir/alias-install.sh" 2>/dev/null || :
+    # nushell resolves `source` at parse time, so its artifact must exist before
+    # the first session; create it now when the source is already there.
+    if [ "$shell" = nu ] && [ -n "$compiler" ]; then
+        __aliasc_source=${ALIAS_FILE:-$HOME/.config/alias}
+        if [ -f "$__aliasc_source" ]; then
+            "$install_dir/$(basename "$compiler")" init nu --source "$__aliasc_source" \
+                --cache-dir "$HOME/.cache/aliasc" >/dev/null 2>&1 || :
+        fi
+        unset __aliasc_source
+    fi
     note "installed the aliasc glue into $install_dir ($shell)"
 fi
 
@@ -228,3 +238,7 @@ Add this to your shell profile:
 
 Then start a new shell, or run it now to try it.
 EOF
+
+if [ "$shell" = nu ]; then
+    printf '\nnushell reads sourced files at parse time: alias.nu refreshes the artifact,\nso later edits apply to the next session. Run `aliasc init nu` to refresh now,\nthen `source ~/.cache/aliasc/alias.nu` in the current session.\n'
+fi

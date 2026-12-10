@@ -37,17 +37,17 @@ class Aliasc < Formula
     end
 
     # The glue must stay together in one directory: each activator locates its
-    # siblings beside itself, and alias-core.sh finds alias-fetch.sh the same
-    # way. libexec keeps these support scripts out of PATH while opt_libexec
-    # gives profiles a path that survives upgrades.
+    # siblings beside itself (the compiler included, so a bundle install never
+    # needs the network). libexec keeps these support scripts out of PATH while
+    # opt_libexec gives profiles a path that survives upgrades.
     %w[
       alias.sh
       alias.fish
       alias.nu
       alias.ps1
-      alias-core.sh
       alias-fetch.sh
       alias-fallback.sh
+      alias-fallback.ps1
     ].each { |f| libexec.install f }
 
     libexec.install "aliasc"
@@ -61,17 +61,27 @@ class Aliasc < Formula
       Alias sources live in ~/.config/alias (plus optional alias.local and
       ShortcutMap.yaml beside it); create one to get started.
 
-      Activate aliasc by adding ONE line to your shell profile. The path below
-      is stable across upgrades:
+      Activate aliasc by adding ONE line to your shell profile. `aliasc` is on
+      PATH, so the line never mentions libexec:
 
-        bash/zsh/sh:
-          . #{opt_libexec}/alias.sh
+        bash:
+          eval "$(aliasc init bash)"
+        zsh:
+          eval "$(aliasc init zsh)"
         fish:
+          aliasc init fish | source
+        nushell (config.nu, after running `aliasc init nu` once):
+          source #{opt_libexec}/alias.nu
+        PowerShell ($PROFILE):
+          Invoke-Expression (& aliasc init pwsh)
+        cmd.exe + Clink (once, rerun after editing the alias source):
+          aliasc init cmd > "%LOCALAPPDATA%\clink\aliasc.lua"
+
+      The dispatcher scripts under #{opt_libexec} still work and are what the
+      release bundle uses:
+          . #{opt_libexec}/alias.sh
           source #{opt_libexec}/alias.fish
-        nushell:
-          source #{opt_libexec}/alias.nu      # in config.nu
-        PowerShell:
-          . #{opt_libexec}/alias.ps1          # in $PROFILE
+          source #{opt_libexec}/alias.nu
     EOS
   end
 
@@ -81,5 +91,10 @@ class Aliasc < Formula
     system libexec/"aliasc", "compile", "--shell", "posix",
            "--source", testpath/"alias", "--output", testpath/"out.sh"
     assert_match "hello()", (testpath/"out.sh").read
+    # init must produce loadable shell code and a matching artifact.
+    ENV["ALIASC_CACHE_DIR"] = (testpath/"cache").to_s
+    out = shell_output("#{libexec}/aliasc init bash --source #{testpath}/alias")
+    assert_match "__aliasc_artifact='#{testpath}/cache/alias.bash'", out
+    assert_predicate (testpath/"cache/alias.bash"), :exist?
   end
 end

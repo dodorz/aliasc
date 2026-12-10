@@ -74,7 +74,7 @@ fn posix_fallback_supports_multiline_definitions() {
     use std::{os::unix::fs::PermissionsExt, process::{Command,Stdio}};
     let d=tempdir().unwrap(); let root=d.path();
     // A fetcher that always fails is what drives the activator into its
-    // fallback parser, so point ALIASC_FETCHER at it explicitly: alias-core.sh
+    // fallback parser, so point ALIASC_FETCHER at it explicitly: alias.sh
     // otherwise prefers the real fetcher sitting next to itself.
     let fetcher=root.join("alias-fetch.sh");
     fs::write(&fetcher,"#!/bin/sh\nexit 1\n").unwrap();
@@ -84,7 +84,12 @@ fn posix_fallback_supports_multiline_definitions() {
     let repo=PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let activator=repo.join("alias.sh");
     let script=format!(". '{}'\ncat hello\nfly\nsetv\nprintf '[%s][%s]\\n' \"${{ALPHA-}}\" \"${{BETA-}}\"\nclean\nprintf '[%s][%s]\\n' \"${{ALPHA-}}\" \"${{BETA-}}\"\n",activator.display());
-    let result=Command::new("sh").arg("-c").arg(&script).env("HOME",root).env("ALIAS_FILE",&source).env("ALIASC_LIB_DIR",&repo).env("ALIASC_FETCHER",&fetcher).stdin(Stdio::null()).output().unwrap();
+    let result=Command::new("sh").arg("-c").arg(&script).env("HOME",root).env("ALIAS_FILE",&source).env("ALIASC_LIB_DIR",&repo).env("ALIASC_FETCHER",&fetcher)
+        // Hermetic cache: never reuse an artifact from the developer's HOME.
+        .env("ALIASC_CACHE_DIR",root.join("cache"))
+        // Keep an `aliasc` installed on the developer's machine out of the test:
+        // the activator must take the fallback path, not find a compiler.
+        .env("PATH","/usr/bin:/bin").stdin(Stdio::null()).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&result.stdout),"hello\nhttp://127.0.0.1:7890 http://127.0.0.1:7890\n[one][two three]\n[][]\n","{}",String::from_utf8_lossy(&result.stderr));
     assert!(result.status.success());
 }
@@ -119,7 +124,7 @@ fn bundle_zip_records_the_executable_bit() {
     let exe=stage.join("aliasc");
     fs::write(&exe,"#!/bin/sh\nexit 0\n").unwrap();
     fs::set_permissions(&exe,fs::Permissions::from_mode(0o755)).unwrap();
-    let plain=stage.join("alias-core.sh");
+    let plain=stage.join("alias-fallback.sh");
     fs::write(&plain,"#!/bin/sh\n").unwrap();
     fs::set_permissions(&plain,fs::Permissions::from_mode(0o644)).unwrap();
     let zip=root.join("bundle.zip");
@@ -132,7 +137,7 @@ fn bundle_zip_records_the_executable_bit() {
     let out=root.join("out");
     let mode=|name:&str| fs::metadata(out.join(name)).unwrap().permissions().mode() & 0o111 != 0;
     assert!(mode("aliasc"),"aliasc lost its executable bit");
-    assert!(!mode("alias-core.sh"),"alias-core.sh must stay non-executable");
+    assert!(!mode("alias-fallback.sh"),"alias-fallback.sh must stay non-executable");
 }
 
 #[cfg(unix)]
@@ -142,7 +147,7 @@ fn installer_copies_glue_and_restores_the_profile_on_uninstall() {
     let d=tempdir().unwrap(); let root=d.path();
     let repo=PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let bundle=root.join("bundle"); fs::create_dir_all(&bundle).unwrap();
-    for f in ["alias.sh","alias.fish","alias.nu","alias.ps1","alias-core.sh","alias-fetch.sh","alias-fallback.sh","alias-install.sh"] {
+    for f in ["alias.sh","alias.fish","alias.nu","alias.ps1","alias-fetch.sh","alias-fallback.sh","alias-fallback.ps1","alias-install.sh"] {
         fs::copy(repo.join(f),bundle.join(f)).unwrap();
     }
     let compiler=bundle.join("aliasc");
@@ -158,7 +163,7 @@ fn installer_copies_glue_and_restores_the_profile_on_uninstall() {
         .env("HOME",root).output().unwrap();
     assert!(status.status.success(),"{}",String::from_utf8_lossy(&status.stderr));
     assert!(target.join("alias.sh").is_file());
-    assert!(target.join("alias-core.sh").is_file());
+    assert!(target.join("alias-fallback.sh").is_file());
     assert!(target.join("aliasc").is_file());
     let written=fs::read_to_string(&profile).unwrap();
     assert!(written.contains("export KEEP=1"),"{written}");
@@ -335,7 +340,10 @@ fn command_builtin_bypasses_generated_alias_body_on_fish() {
     let generated=backend::generate(&model.context,&model.definitions).unwrap();
     let output=root.join("aliases.fish"); fs::write(&output,&generated.primary).unwrap();
     let path=format!("{}:{}",root.display(),std::env::var("PATH").unwrap_or_default());
-    let result=Command::new("fish").arg("-c").arg("source $argv[1]; foo; command foo").arg("fish").arg(&output).env("PATH",path).output().unwrap();
+    // Embed the path instead of passing it through $argv: fish 4 numbers the
+    // extra arguments from 1, so `$argv[1]` is not portable across versions.
+    let script=format!("source '{}'; foo; command foo",output.display().to_string().replace('\'',"\\'"));
+    let result=Command::new("fish").arg("-c").arg(&script).env("PATH",path).output().unwrap();
     assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));
     assert_eq!(String::from_utf8_lossy(&result.stdout),"aliasc-foo\nexternal-foo\n");
 }
@@ -349,7 +357,7 @@ fn raw_escape_hatch_is_emitted_for_all_shells() {
     for (shell,platform) in [(Shell::Posix,Platform::Linux),(Shell::Bash,Platform::Linux),(Shell::Zsh,Platform::Linux),(Shell::Fish,Platform::Linux),(Shell::Nu,Platform::Linux),(Shell::Powershell,Platform::Windows),(Shell::Pwsh,Platform::Windows),(Shell::Cmd,Platform::Windows)] {
         let mut o=options(source.clone(),platform); o.context.shell=shell;
         let model=compile_model(&o).unwrap(); let generated=backend::generate(&model.context,&model.definitions).unwrap();
-        let text=generated.sibling.map(|(_,body)|format!("{}\n{}",generated.primary,body)).unwrap_or(generated.primary);
+        let text=generated.all_text();
         match shell {
             Shell::Posix|Shell::Bash|Shell::Zsh => assert!(text.contains("raw() {\n  command \"$@\"\n}"),"{shell:?} missing raw escape hatch"),
             Shell::Fish => assert!(text.contains("function raw\n    command $argv\nend"),"{shell:?} missing raw escape hatch"),
@@ -401,7 +409,8 @@ fn raw_escape_hatch_bypasses_generated_alias_body_on_fish() {
     let generated=backend::generate(&model.context,&model.definitions).unwrap();
     let output=root.join("aliases.fish"); fs::write(&output,&generated.primary).unwrap();
     let path=format!("{}:{}",root.display(),std::env::var("PATH").unwrap_or_default());
-    let result=Command::new("fish").arg("-c").arg("source $argv[1]; foo; raw foo arg1 arg2").arg("fish").arg(&output).env("PATH",path).output().unwrap();
+    let script=format!("source '{}'; foo; raw foo arg1 arg2",output.display().to_string().replace('\'',"\\'"));
+    let result=Command::new("fish").arg("-c").arg(&script).env("PATH",path).output().unwrap();
     assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));
     assert_eq!(String::from_utf8_lossy(&result.stdout),"aliasc-foo\nexternal-foo arg1 arg2\n");
 }
@@ -480,7 +489,7 @@ fn scoped_package_versions_are_not_split_at_at_signs() {
     fs::write(&source,"[Common]\nCodex=FirstAvailable(codex, pnpm dlx @openai/codex@latest --flag)\n").unwrap();
     let mut o=options(source,Platform::Windows); o.context.shell=Shell::Cmd;
     let model=compile_model(&o).unwrap(); let generated=backend::generate(&model.context,&model.definitions).unwrap();
-    let runtime=&generated.sibling.unwrap().1;
+    let runtime=generated.runtime().unwrap();
     assert!(runtime.contains("\"@openai/codex@latest\""));
     assert!(!runtime.contains("\"@openai/codex\"\"@latest\""));
 }
@@ -513,7 +522,7 @@ fn cmd_runtime_discards_the_macro_name_before_forwarding_arguments() {
     let mut o=options(source,Platform::Windows); o.context.shell=Shell::Cmd;
     let model=compile_model(&o).unwrap(); let generated=backend::generate(&model.context,&model.definitions).unwrap();
     assert!(!generated.primary.starts_with("::"));
-    let runtime=&generated.sibling.unwrap().1;
+    let runtime=generated.runtime().unwrap();
     assert!(runtime.contains(":cat\nshift /1\n"));
     assert!(runtime.contains("call :__aliasc_find_external \"bat\" __aliasc_exec_cat"));
     assert!(runtime.contains("call \"%__aliasc_exec_cat%\" %1 %2 %3 %4 %5 %6 %7 %8 %9"));
@@ -528,7 +537,7 @@ fn cmd_runtime_renders_command_substitution_as_a_single_argument() {
     fs::write(&source,"[Common]\nchoose=outer $(inner first | filter second)\n").unwrap();
     let mut o=options(source,Platform::Windows); o.context.shell=Shell::Cmd;
     let model=compile_model(&o).unwrap(); let generated=backend::generate(&model.context,&model.definitions).unwrap();
-    let runtime=&generated.sibling.unwrap().1;
+    let runtime=generated.runtime().unwrap();
     assert!(runtime.contains("for /f \"delims=\" %%S in ('call \"inner\" \"first\" ^| call \"filter\" \"second\""));
     assert!(runtime.contains("call \"outer\" \"%__aliasc_sub_0%\""));
 }
@@ -585,7 +594,7 @@ fn first_available_uses_native_external_invocation_for_each_shell() {
     for (shell,platform) in [(Shell::Posix,Platform::Linux),(Shell::Bash,Platform::Linux),(Shell::Zsh,Platform::Linux),(Shell::Fish,Platform::Linux),(Shell::Nu,Platform::Linux),(Shell::Powershell,Platform::Windows),(Shell::Pwsh,Platform::Windows),(Shell::Cmd,Platform::Windows)] {
         let mut o=options(source.clone(),platform); o.context.shell=shell;
         let model=compile_model(&o).unwrap(); let generated=backend::generate(&model.context,&model.definitions).unwrap();
-        let text=generated.sibling.map(|(_,body)|format!("{}\n{}",generated.primary,body)).unwrap_or(generated.primary);
+        let text=generated.all_text();
         match shell {
             Shell::Posix|Shell::Bash|Shell::Zsh => { assert!(text.contains("if __aliasc_is_external 'foo'; then")); assert!(text.contains("command 'foo' '--flag' \"$@\"")); assert!(!text.contains("command 'bar'")); }
             Shell::Fish => { assert!(text.contains("if command -sq 'foo'")); assert!(text.contains("command 'foo' '--flag' $argv")); assert!(!text.contains("command 'bar'")); }
@@ -808,7 +817,7 @@ fn windows_section_withenv_is_portable_and_cmd_runtime_sets_variables() {
     let forward=model.definitions.iter().find(|d|d.name=="forward").unwrap();
     assert!(!forward.legacy);
     let generated=backend::generate(&model.context,&model.definitions).unwrap();
-    let runtime=&generated.sibling.unwrap().1;
+    let runtime=generated.runtime().unwrap();
     assert!(runtime.contains("setlocal\nset \"CLAUDE_CODE_GIT_BASH_PATH=C:\\bash.exe\"\nset \"CLAUDE_CODE_USE_POWERSHELL_TOOL=1\"\ncall \"pnpm\" \"dlx\" \"langcli-com\" %1 %2 %3 %4 %5 %6 %7 %8 %9\nendlocal"));
     assert!(runtime.contains("setlocal\nset \"A=1\"\n%1 %2 %3 %4 %5 %6 %7 %8 %9\nendlocal"));
 }
@@ -907,7 +916,7 @@ fn cmd_alias_search_renders_multiline_definition_on_one_line() {
     fs::write(&source,"[Common]\ncat=FirstAvailable(\n  batcat\n  bat\n)\n").unwrap();
     let mut o=options(source,Platform::Windows); o.context.shell=Shell::Cmd;
     let model=compile_model(&o).unwrap(); let generated=backend::generate(&model.context,&model.definitions).unwrap();
-    let runtime=&generated.sibling.unwrap().1;
+    let runtime=generated.runtime().unwrap();
     assert!(runtime.contains("echo definition: FirstAvailable^(batcat, bat^)"));
     assert!(!runtime.contains("definition: FirstAvailable(\n"));
 }
@@ -918,7 +927,7 @@ fn cmd_alias_search_escapes_parens_and_ampersands_in_definition_text() {
     fs::write(&source,"[Common]\npi=FirstAvailable(pi, fallback)\nproxy=WithEnv(HTTPS_PROXY=localhost) antigravity-cli\npipe=a | b\n").unwrap();
     let mut o=options(source,Platform::Windows); o.context.shell=Shell::Cmd;
     let model=compile_model(&o).unwrap(); let generated=backend::generate(&model.context,&model.definitions).unwrap();
-    let runtime=&generated.sibling.unwrap().1;
+    let runtime=generated.runtime().unwrap();
     // Parentheses from FirstAvailable( ... ) must be caret-escaped so cmd.exe
     // does not treat them as if-block boundaries.
     assert!(runtime.contains("echo definition: FirstAvailable^(pi, fallback^)"));
@@ -983,7 +992,7 @@ fn backslash_command_renders_native_for_all_shells() {
     for (shell,platform) in [(Shell::Posix,Platform::Linux),(Shell::Bash,Platform::Linux),(Shell::Zsh,Platform::Linux),(Shell::Fish,Platform::Linux),(Shell::Nu,Platform::Linux),(Shell::Powershell,Platform::Windows),(Shell::Cmd,Platform::Windows)] {
         let mut o=options(source.clone(),platform); o.context.shell=shell;
         let model=compile_model(&o).unwrap(); let generated=backend::generate(&model.context,&model.definitions).unwrap();
-        let text=generated.sibling.map(|(_,body)|format!("{}\n{}",generated.primary,body)).unwrap_or(generated.primary);
+        let text=generated.all_text();
         match shell {
             Shell::Posix|Shell::Bash|Shell::Zsh => assert!(text.contains("command 'cat' '/etc/hostname' \"$@\"")),
             Shell::Fish => assert!(text.contains("command 'cat' '/etc/hostname' $argv")),
@@ -1076,7 +1085,7 @@ fn seq_backend_renders_cmd_background() {
     fs::write(&source,"[Common]\nrun=Seq(printf first, &printf second)\n").unwrap();
     let mut o=options(source,Platform::Windows); o.context.shell=Shell::Cmd;
     let model=compile_model(&o).unwrap(); let generated=backend::generate(&model.context,&model.definitions).unwrap();
-    let sibling_text=generated.sibling.as_ref().map(|(_,body)|body.as_str()).unwrap_or("");
+    let sibling_text=generated.runtime().unwrap_or("");
     assert!(sibling_text.contains("start /b"),"cmd sibling missing start /b: {sibling_text}");
 }
 
@@ -1092,4 +1101,202 @@ fn seq_multiline_matches_single_line_form() {
     let single=compile_model(&options(source,Platform::Linux)).unwrap();
     let single_def=single.definitions.iter().find(|d|d.name=="run").unwrap();
     assert_eq!(format!("{:?}",multiline_def.template),format!("{:?}",single_def.template));
+}
+
+#[cfg(unix)]
+#[test]
+fn init_prints_loadable_code_and_reuses_a_fresh_artifact() {
+    use std::process::Command;
+    let d=tempdir().unwrap(); let source=d.path().join("alias"); let cache=d.path().join("cache");
+    fs::write(&source,"[Common]\nhello=echo hello\n").unwrap();
+    let bin=env!("CARGO_BIN_EXE_aliasc");
+    let run=|| Command::new(bin).arg("init").arg("bash").arg("--source").arg(&source).arg("--cache-dir").arg(&cache).output().unwrap();
+    let first=run();
+    assert!(first.status.success(),"{}",String::from_utf8_lossy(&first.stderr));
+    let stdout=String::from_utf8_lossy(&first.stdout).to_string();
+    assert!(stdout.contains(&format!("__aliasc_artifact='{}'",cache.join("alias.bash").display())),"{stdout}");
+    assert!(cache.join("alias.bash").is_file());
+    assert!(cache.join("alias.bash.manifest.json").is_file());
+    assert!(String::from_utf8_lossy(&first.stderr).contains("compiling"));
+    // A fresh artifact must not be recompiled on the next startup.
+    let second=run();
+    assert!(second.status.success(),"{}",String::from_utf8_lossy(&second.stderr));
+    assert!(!String::from_utf8_lossy(&second.stderr).contains("compiling"));
+    // The emitted code really loads the artifact.
+    let script=format!("{}\nhello\n",stdout);
+    let sh=Command::new("sh").arg("-c").arg(&script).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&sh.stdout),"hello\n","{}",String::from_utf8_lossy(&sh.stderr));
+}
+
+#[test]
+fn init_recompiles_after_a_source_change_and_after_artifact_damage() {
+    use std::process::Command;
+    let d=tempdir().unwrap(); let source=d.path().join("alias"); let cache=d.path().join("cache");
+    fs::write(&source,"[Common]\nfirst=echo one\n").unwrap();
+    let bin=env!("CARGO_BIN_EXE_aliasc");
+    let run=|| Command::new(bin).arg("init").arg("bash").arg("--source").arg(&source).arg("--cache-dir").arg(&cache).output().unwrap();
+    assert!(run().status.success());
+    // A changed input invalidates the manifest.
+    fs::write(&source,"[Common]\nsecond=echo two\n").unwrap();
+    let output=run();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("compiling"));
+    assert!(fs::read_to_string(cache.join("alias.bash")).unwrap().contains("second()"));
+    // A damaged artifact is detected through the recorded content hash.
+    fs::write(cache.join("alias.bash"),"garbage").unwrap();
+    let output=run();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("compiling"));
+    assert!(fs::read_to_string(cache.join("alias.bash")).unwrap().contains("second()"));
+}
+
+#[test]
+fn init_keeps_stdout_empty_when_it_cannot_produce_an_artifact() {
+    use std::process::Command;
+    let d=tempdir().unwrap(); let cache=d.path().join("cache");
+    let bin=env!("CARGO_BIN_EXE_aliasc");
+    // Missing source.
+    let output=Command::new(bin).arg("init").arg("bash")
+        .arg("--source").arg(d.path().join("missing")).arg("--cache-dir").arg(&cache).output().unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty(),"stdout must stay eval-able");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("alias source is missing"));
+    // A source that does not compile.
+    let source=d.path().join("alias");
+    fs::write(&source,"[Common]\nok=echo ok\nreturn=echo reserved\n").unwrap();
+    let output=Command::new(bin).arg("init").arg("bash")
+        .arg("--source").arg(&source).arg("--cache-dir").arg(&cache).output().unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty(),"stdout must stay eval-able");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot be emitted"),"{}",String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
+fn init_print_artifact_path_reports_the_cache_location() {
+    use std::process::Command;
+    let d=tempdir().unwrap(); let source=d.path().join("alias"); let cache=d.path().join("cache");
+    fs::write(&source,"[Common]\nhello=echo hello\n").unwrap();
+    let output=Command::new(env!("CARGO_BIN_EXE_aliasc")).arg("init").arg("fish")
+        .arg("--source").arg(&source).arg("--cache-dir").arg(&cache).arg("--print-artifact-path").output().unwrap();
+    assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(),cache.join("alias.fish").display().to_string());
+}
+
+#[test]
+fn cmd_backend_emits_a_clink_lua_hook() {
+    let d=tempdir().unwrap(); let source=d.path().join("alias");
+    fs::write(&source,"[Common]\nhello=echo hello\nPkg=scoop list\n[Windows]\nlegacy=scoop\n").unwrap();
+    let mut o=options(source,Platform::Windows); o.context.shell=Shell::Cmd;
+    let model=compile_model(&o).unwrap(); let generated=backend::generate(&model.context,&model.definitions).unwrap();
+    let output=d.path().join("alias.cmd");
+    manifest::write_outputs(&output,&model,generated).unwrap();
+    let lua=d.path().join("alias.lua");
+    assert!(lua.is_file(),"cmd backend must emit alias.lua for Clink");
+    let text=fs::read_to_string(&lua).unwrap();
+    assert!(text.contains("clink.onfilterinput"),"{text}");
+    assert!(text.contains("['hello'] = true"),"{text}");
+    assert!(text.contains("['pkg'] = true"),"cmd names are matched case-insensitively: {text}");
+    let runtime=d.path().join("aliasc-runtime.cmd").display().to_string();
+    assert!(text.contains(&format!("[[{runtime}]]")),"lua must embed the absolute runtime path: {text}");
+    let manifest_text=fs::read_to_string(d.path().join("alias.cmd.manifest.json")).unwrap();
+    assert!(manifest_text.contains("alias.lua"));
+    assert!(manifest_text.contains("aliasc-runtime.cmd"));
+}
+
+#[cfg(unix)]
+#[test]
+fn powershell_fallback_parses_sections_first_available_and_env() {
+    use std::process::Command;
+    // Skip when PowerShell is not available (it is not part of the Rust toolchain).
+    if Command::new("pwsh").arg("--version").output().map(|o|!o.status.success()).unwrap_or(true) { return; }
+    let d=tempdir().unwrap(); let root=d.path();
+    let source=root.join("alias");
+    fs::write(&source,"[Common]\nhello=echo hello\ncat=FirstAvailable(no-such-candidate, echo)\nsetv=SetEnv(ALPHA=one)\nclean=UnsetEnv(ALPHA)\n[Unix]\nunixonly=echo wrong\n").unwrap();
+    let script=root.join("check.ps1");
+    fs::write(&script,format!(
+        ". '{}'\nInvoke-AliascFallbackLoad\nhello\ncat hello\nsetv\n$env:ALPHA\nclean\nWrite-Output \"[$env:ALPHA]\"\n",
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("alias-fallback.ps1").display()
+    )).unwrap();
+    let output=Command::new("pwsh").arg("-NoProfile").arg("-NonInteractive").arg("-File").arg(&script)
+        .env("HOME",root).env("ALIAS_FILE",&source).env("ALIASC_LOCAL_FILE",root.join("alias.local")).output().unwrap();
+    assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
+    let stdout=String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("hello"),"{stdout}");
+    assert!(stdout.contains("one"),"SetEnv must export the variable: {stdout}");
+    assert!(stdout.contains("[]"),"UnsetEnv must clear the variable: {stdout}");
+    assert!(!stdout.contains("wrong"),"inactive sections must not be emitted: {stdout}");
+}
+
+#[cfg(unix)]
+#[test]
+fn fish_dispatcher_loads_through_init() {
+    use std::process::Command;
+    if Command::new("fish").arg("--version").output().map(|o|!o.status.success()).unwrap_or(true) { return; }
+    let d=tempdir().unwrap(); let root=d.path(); let source=root.join("alias");
+    fs::write(&source,"[Common]\nhello=echo hello\ncat=?(no-such-file, echo)\n").unwrap();
+    let script=format!("source '{}'; hello; cat from-cat",
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("alias.fish").display().to_string().replace('\'',"\\'"));
+    let output=Command::new("fish").arg("-c").arg(&script)
+        .env("HOME",root).env("ALIAS_FILE",&source).env("ALIASC_BINARY",env!("CARGO_BIN_EXE_aliasc"))
+        .env("ALIASC_CACHE_DIR",root.join("cache")).output().unwrap();
+    assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout),"hello\nfrom-cat\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn zsh_dispatcher_loads_through_init() {
+    use std::process::Command;
+    if Command::new("zsh").arg("--version").output().map(|o|!o.status.success()).unwrap_or(true) { return; }
+    let d=tempdir().unwrap(); let root=d.path(); let source=root.join("alias");
+    fs::write(&source,"[Common]\nhello=echo hello\ncat=?(no-such-file, echo)\n").unwrap();
+    let script=format!(". '{}'; hello; cat from-cat",
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("alias.sh").display());
+    let output=Command::new("zsh").arg("-f").arg("-c").arg(&script)
+        .env("HOME",root).env("ALIAS_FILE",&source).env("ALIASC_BINARY",env!("CARGO_BIN_EXE_aliasc"))
+        .env("ALIASC_CACHE_DIR",root.join("cache")).output().unwrap();
+    assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout),"hello\nfrom-cat\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn nushell_artifact_is_parseable() {
+    use std::process::Command;
+    if Command::new("nu").arg("--version").output().map(|o|!o.status.success()).unwrap_or(true) { return; }
+    let d=tempdir().unwrap(); let root=d.path(); let source=root.join("alias");
+    fs::write(&source,"[Common]\nhello=echo hello\ncat=?(no-such-file, printf)\nbypass=\\printf via-bypass\n").unwrap();
+    let cache=root.join("cache");
+    // `source` is parse-time in nushell, so the artifact has to exist first.
+    let init=Command::new(env!("CARGO_BIN_EXE_aliasc")).arg("init").arg("nu")
+        .arg("--source").arg(&source).arg("--cache-dir").arg(&cache).output().unwrap();
+    assert!(init.status.success(),"{}",String::from_utf8_lossy(&init.stderr));
+    let artifact=cache.join("alias.nu").display().to_string();
+    // nushell only prints the output of the final pipeline in `-c`, so each
+    // call gets its own invocation.
+    let run=|call:&str| {
+        let script=format!("source '{artifact}'; {call}");
+        Command::new("nu").arg("-c").arg(&script).env("HOME",root).output().unwrap()
+    };
+    for (call,expected) in [("hello","hello"),("cat '%s\\n' from-cat","from-cat"),("bypass","via-bypass")] {
+        let output=run(call);
+        assert!(output.status.success(),"{call}: {}",String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(),expected,"{call}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn powershell_dispatcher_loads_through_init() {
+    use std::process::Command;
+    if Command::new("pwsh").arg("--version").output().map(|o|!o.status.success()).unwrap_or(true) { return; }
+    let d=tempdir().unwrap(); let root=d.path(); let source=root.join("alias");
+    fs::write(&source,"[Common]\nhello=echo hello\n").unwrap();
+    let script=format!(". '{}'; hello",
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("alias.ps1").display());
+    let output=Command::new("pwsh").arg("-NoProfile").arg("-NonInteractive").arg("-Command").arg(&script)
+        .env("HOME",root).env("ALIAS_FILE",&source).env("ALIASC_BINARY",env!("CARGO_BIN_EXE_aliasc"))
+        .env("ALIASC_CACHE_DIR",root.join("cache")).env("ALIASC_PLATFORM","windows").output().unwrap();
+    assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(),"hello");
 }

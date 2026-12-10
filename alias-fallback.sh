@@ -14,6 +14,38 @@
 #
 # Sourced by alias.sh. Provides __aliasc_fallback_load and friends.
 
+# FirstAvailable candidate probing, mirroring the compiler's generated helper:
+# the artifact normally defines this, but the fallback runs when it cannot.
+__aliasc_is_external() {
+    case $1 in
+        */*) [ -f "$1" ] && [ -x "$1" ] ;;
+        *)
+            # zsh does not word-split an unquoted $PATH, so use its explicit
+            # split operator there and the portable IFS loop everywhere else.
+            if [ -n "${ZSH_VERSION-}" ]; then
+                for __aliasc_is_external_dir in ${=PATH}; do
+                    [ -n "$__aliasc_is_external_dir" ] || __aliasc_is_external_dir=.
+                    if [ -f "$__aliasc_is_external_dir/$1" ] && [ -x "$__aliasc_is_external_dir/$1" ]; then
+                        return 0
+                    fi
+                done
+                return 1
+            fi
+            __aliasc_is_external_oldifs=$IFS
+            IFS=:
+            for __aliasc_is_external_dir in $PATH; do
+                [ -n "$__aliasc_is_external_dir" ] || __aliasc_is_external_dir=.
+                if [ -f "$__aliasc_is_external_dir/$1" ] && [ -x "$__aliasc_is_external_dir/$1" ]; then
+                    IFS=$__aliasc_is_external_oldifs
+                    return 0
+                fi
+            done
+            IFS=$__aliasc_is_external_oldifs
+            return 1
+            ;;
+    esac
+}
+
 __aliasc_fallback_define_first_available() {
     __aliasc_fallback_name=$1
     __aliasc_fallback_candidates=$2

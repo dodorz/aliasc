@@ -2,12 +2,14 @@
 # alias.fish - fish shell activator.
 #
 # Responsibility: put the generated aliases into the CURRENT fish session.
-# The shell-agnostic work (fetch compiler, staleness check, compile) is done by
-# alias-core.sh through `sh`; this file only sources the artifact.
+# `aliasc init fish` refreshes the artifact (manifest freshness check +
+# recompile) and prints the `source` line; this file only finds the compiler
+# and evals that output.
 #
-# There is no fish fallback parser: the POSIX fallback works by eval-ing POSIX
-# function bodies, which fish cannot consume. If no artifact can be produced the
-# session simply starts without aliases and prints why.
+# Find order: compiler beside this file, `aliasc` on PATH, then the bundled
+# fetcher as a bootstrap. There is no fish fallback parser: the POSIX fallback
+# works by eval-ing POSIX function bodies, which fish cannot consume. If no
+# artifact can be produced the session starts without aliases and says why.
 #
 # Install it yourself, e.g. copy or symlink to ~/.config/fish/conf.d/alias.fish
 
@@ -25,39 +27,59 @@ if not set -q ALIASC_LIB_DIR
     if test -n "$resolved"
         set self_dir (dirname $resolved)
     end
-    for candidate in $self_dir (set -q XDG_DATA_HOME; and echo $XDG_DATA_HOME/aliasc; or echo $HOME/.local/share/aliasc)
-        if test -f "$candidate/alias-core.sh"
-            set -g ALIASC_LIB_DIR $candidate
+    set -g ALIASC_LIB_DIR $self_dir
+end
+
+if not set -q ALIASC_CACHE_DIR
+    set -l cache_root (if set -q XDG_CACHE_HOME; echo $XDG_CACHE_HOME; else; echo $HOME/.cache; end)
+    set -g ALIASC_CACHE_DIR $cache_root/aliasc
+end
+if not set -q ALIAS_FILE
+    set -g ALIAS_FILE $HOME/.config/alias
+end
+
+set -l aliasc_bin $ALIASC_BINARY
+if test -z "$aliasc_bin"; or not test -x "$aliasc_bin"
+    set aliasc_bin ''
+end
+if test -z "$aliasc_bin"
+    for candidate in $ALIASC_LIB_DIR/aliasc $ALIASC_LIB_DIR/aliasc.exe
+        if test -x $candidate
+            set aliasc_bin $candidate
             break
         end
     end
 end
-set -q ALIASC_LIB_DIR; or set -g ALIASC_LIB_DIR (set -q XDG_DATA_HOME; and echo $XDG_DATA_HOME/aliasc; or echo $HOME/.local/share/aliasc)
-set -q ALIASC_CORE; or set -g ALIASC_CORE $ALIASC_LIB_DIR/alias-core.sh
-set -q ALIASC_CACHE_DIR; or set -g ALIASC_CACHE_DIR (set -q XDG_CACHE_HOME; and echo $XDG_CACHE_HOME; or echo $HOME/.cache)/aliasc
-set -q ALIAS_FILE; or set -g ALIAS_FILE $HOME/.config/alias
-
-if not test -f "$ALIAS_FILE"
-    echo "aliasc: alias source is missing: $ALIAS_FILE" >&2
-    return 1
+if test -z "$aliasc_bin"
+    set -l on_path (command -v aliasc 2>/dev/null)
+    if test -n "$on_path"
+        set aliasc_bin $on_path
+    end
 end
-if not test -f "$ALIASC_CORE"
-    echo "aliasc: core not found: $ALIASC_CORE" >&2
-    return 1
-end
-if not type -q sh
-    echo "aliasc: 'sh' is required to run $ALIASC_CORE" >&2
-    return 1
+if test -z "$aliasc_bin"
+    set -l fetcher $ALIASC_LIB_DIR/alias-fetch.sh
+    if test -f $fetcher
+        # Bootstrap: download the compiler through the bundled fetcher.
+        sh $fetcher >/dev/null 2>&1
+        set aliasc_bin (sh $fetcher --print-binary-path 2>/dev/null | string collect)
+    end
 end
 
-set -l core_args --shell fish --source $ALIAS_FILE --cache-dir $ALIASC_CACHE_DIR
-if set -q ALIASC_FETCHER; and test -n "$ALIASC_FETCHER"
-    set core_args $core_args --fetcher $ALIASC_FETCHER
-end
-set -l artifact (sh $ALIASC_CORE $core_args)
-if test $status -ne 0; or not test -f "$artifact"
-    echo "aliasc: no fish artifact available; aliases are not loaded" >&2
-    return 1
+if test -n "$aliasc_bin"; and test -x "$aliasc_bin"
+    # stderr stays visible: compile notes and DSL diagnostics belong there.
+    set -l init ("$aliasc_bin" init fish --source $ALIAS_FILE --cache-dir $ALIASC_CACHE_DIR)
+    if test $status -eq 0; and test (count $init) -gt 0
+        eval (string join \n -- $init | string collect)
+        return 0
+    end
 end
 
-source $artifact
+# Degraded mode: reuse the last good artifact before giving up.
+set -l artifact $ALIASC_CACHE_DIR/alias.fish
+if test -r $artifact
+    echo "aliasc: init failed; reusing $artifact" >&2
+    source $artifact
+    return 0
+end
+
+echo 'aliasc: no artifact available; aliases are not loaded' >&2

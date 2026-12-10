@@ -36,6 +36,11 @@ jobs:
           target/debug/aliasc compile --shell bash --platform linux --source .ci/alias --output .ci/bash.sh
           target/debug/aliasc compile --shell zsh --platform linux --source .ci/alias --output .ci/zsh.sh
           target/debug/aliasc compile --shell fish --platform linux --source .ci/alias --output .ci/fish.fish
+          artifact=$(target/debug/aliasc init bash --source .ci/alias --cache-dir .ci/cache --print-artifact-path)
+          test -f "$artifact"
+          eval "$(target/debug/aliasc init bash --source .ci/alias --cache-dir .ci/cache)"
+          test "$(hello)" = "hello"
+
           dash -n .ci/posix.sh
           bash -n .ci/bash.sh
           zsh -n .ci/zsh.sh
@@ -66,6 +71,13 @@ jobs:
           $actual = @(hello)
           if ($actual.Count -ne 1 -or $actual[0] -ne 'hello') {
             throw "Expected one 'hello' result, got: $($actual -join ', ')"
+          }
+          # The init path must produce loadable code and a fresh artifact.
+          Invoke-Expression (& .\target\debug\aliasc.exe init pwsh --source .ci/alias --cache-dir .ci\cache | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw 'aliasc init pwsh failed' }
+          $initResult = @(hello)
+          if ($initResult.Count -ne 1 -or $initResult[0] -ne 'hello') {
+            throw "Expected init-loaded 'hello', got: $($initResult -join ', ')"
           }
       - shell: cmd
         run: |
