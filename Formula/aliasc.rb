@@ -36,19 +36,16 @@ class Aliasc < Formula
       odie "aliasc does not ship a Linux ARM64 build yet (see the release assets)"
     end
 
-    # The glue must stay together in one directory: each activator locates its
+    # The glue must stay together in one directory: each dispatcher locates its
     # siblings beside itself (the compiler included, so a bundle install never
     # needs the network). libexec keeps these support scripts out of PATH while
     # opt_libexec gives profiles a path that survives upgrades.
-    %w[
-      alias.sh
-      alias.fish
-      alias.nu
-      alias.ps1
-      alias-fetch.sh
-      alias-fallback.sh
-      alias-fallback.ps1
-    ].each { |f| libexec.install f }
+    #
+    # Install whatever the archive ships instead of a fixed list: releases
+    # before alias-fallback.ps1 existed still need alias-core.sh, and later
+    # releases add files. Pinning the list would make `brew install` fail while
+    # the formula points at an older asset.
+    Dir["alias*"].each { |f| libexec.install f }
 
     libexec.install "aliasc"
     # Zip archives may lose the executable bit depending on the extractor.
