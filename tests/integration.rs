@@ -930,6 +930,21 @@ fn cmd_alias_search_escapes_parens_and_ampersands_in_definition_text() {
 }
 
 #[test]
+fn cmd_alias_search_escapes_the_implicit_local_section() {
+    let d=tempdir().unwrap(); let source=d.path().join("alias");
+    fs::write(&source,"[Common]\nls=ls --color\n").unwrap();
+    fs::write(d.path().join("alias.local"),"WispDecode=powershell -NoProfile -File x.ps1\n").unwrap();
+    let mut o=options(source,Platform::Windows); o.context.shell=Shell::Cmd;
+    let model=compile_model(&o).unwrap(); let generated=backend::generate(&model.context,&model.definitions).unwrap();
+    let runtime=&generated.sibling.unwrap().1;
+    // `<local>` came from the fallback label for definitions in alias.local.
+    // Left unescaped, cmd.exe treats `<local>` as an input redirection and
+    // prints "The system cannot find the file specified." instead of the section.
+    assert!(runtime.contains("echo section: [^<local^>]"));
+    assert!(!runtime.contains("echo section: [<local>]"));
+}
+
+#[test]
 fn backslash_command_prefix_bypasses_shell_function() {
     let d=tempdir().unwrap(); let source=d.path().join("alias");
     fs::write(&source,"[Common]\nrun=\\cat /etc/hostname\n").unwrap();
