@@ -45,7 +45,11 @@ class Aliasc < Formula
     # before alias-fallback.ps1 existed still need alias-core.sh, and later
     # releases add files. Pinning the list would make `brew install` fail while
     # the formula points at an older asset.
-    Dir["alias*"].each { |f| libexec.install f }
+    #
+    # The glob also matches the `aliasc` compiler ("alias" + "c"), so exclude it
+    # here and install it explicitly below; otherwise Homebrew moves it twice
+    # and fails with `Errno::ENOENT: No such file or directory - aliasc`.
+    Dir["alias*"].reject { |f| f == "aliasc" }.each { |f| libexec.install f }
 
     libexec.install "aliasc"
     # Zip archives may lose the executable bit depending on the extractor.
