@@ -1,14 +1,15 @@
 #!/usr/bin/env pwsh
-# alias-fallback.ps1 - PowerShell-only degraded parser, used when no compiler exists.
+# alias-fallback.ps1 - degraded PowerShell parser, used only when no compiler and
+# no artifact are available.
 #
-# Responsibility: turn the alias DSL into PowerShell functions without the Rust
-# compiler. Slow and partial by design - it exists so a broken download never
-# leaves a PowerShell session without aliases. The compiler supports every
-# template the DSL can express; this parser supports:
+# Parses the alias DSL directly into PowerShell functions so that a broken
+# download or an offline machine never leaves a PowerShell session without
+# aliases. It is intentionally partial and slower than the compiler: it exists as
+# a safety net, not as an alternative implementation. Supported subset:
 #
-#   sections            [Common]/[Windows]/[Unix]/[MacOS]/distro/[msys2]/[gitbash]/[wsl]
+#   sections            [Common]/[Windows]/[UNIX]/[macOS]/distro/[MSYS2]/[GitBash]/[WSL]
 #   include "path"      resolved relative to the including file
-#   multi-line bodies   balanced parentheses spanning lines
+#   multi-line bodies   parentheses spanning lines
 #   FirstAvailable(..)  resolved once per session and cached
 #   SetEnv(..)/UnsetEnv(..)/WithEnv(vars) cmd
 #   one command         literals, ${ENV} refs, @N / @* arguments, `|` pipelines,

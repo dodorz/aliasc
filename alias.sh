@@ -1,17 +1,17 @@
 #!/bin/sh
-# alias.sh - POSIX shell activator (bash, zsh, dash, sh).
+# alias.sh - POSIX activator (bash, zsh, dash, sh).
 #
-# Responsibility: put the generated aliases into the CURRENT shell. The work is
-# now done by the compiler itself: `aliasc init <shell>` refreshes the artifact
-# (manifest freshness check + recompile) and prints the code that loads it, so
-# this file only has to find the compiler and eval that output.
+# Loads the compiled definitions into the current shell. The compiler does the
+# work: `aliasc init <shell>` refreshes the artifact when its manifest is stale
+# and prints the code that loads it, so this file only finds the compiler and
+# evals that output.
 #
-# Find order: the compiler installed beside this file (release bundle), then
-# `aliasc` on PATH (brew, scoop, cargo), then the bundled fetcher as a
-# bootstrap. When none of those yields an artifact, alias-fallback.sh keeps a
-# degraded set of aliases available.
+# Compiler search order: beside this file (release bundle), then `aliasc` on
+# PATH (brew, scoop, cargo), then the bundled fetcher as a bootstrap. If none of
+# them can produce an artifact, the last good artifact is reused; without one,
+# alias-fallback.sh parses the DSL in POSIX shell.
 #
-# Install it yourself from your shell profile:  . /path/to/aliasc/alias.sh
+# Activate with:  . /path/to/alias.sh
 
 if [ "${ALIASDSL_NOLOAD-}" = 1 ]; then
     return 0 2>/dev/null || exit 0
@@ -96,7 +96,7 @@ fi
 # a failed download.
 if [ "$__aliasc_loaded" -eq 0 ] && [ -r "$ALIASC_CACHE_DIR/alias.$__aliasc_shell" ]; then
     __aliasc_artifact=$ALIASC_CACHE_DIR/alias.$__aliasc_shell
-    printf 'aliasc: init failed; reusing %s\n' "$__aliasc_artifact" >&2
+    printf 'aliasc: refresh failed; loading the last good artifact: %s\n' "$__aliasc_artifact" >&2
     __aliasc_names=${__aliasc_artifact%/*}/.functions.$$
     command sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)()[[:space:]]*{$/\1/p' "$__aliasc_artifact" >"$__aliasc_names"
     while IFS= read -r __aliasc_name; do
@@ -109,11 +109,11 @@ fi
 
 if [ "$__aliasc_loaded" -eq 0 ]; then
     if [ -f "$ALIASC_FALLBACK" ]; then
-        printf '%s\n' 'aliasc: no artifact available; using the shell fallback' >&2
+        printf '%s\n' 'aliasc: no compiler and no artifact; using the degraded POSIX parser (alias-fallback.sh)' >&2
         . "$ALIASC_FALLBACK"
         __aliasc_fallback_load
     else
-        printf '%s\n' 'aliasc: no artifact available and no fallback is installed' >&2
+        printf '%s\n' 'aliasc: no compiler, no artifact, and no fallback; aliases are not loaded' >&2
         return 1 2>/dev/null || exit 1
     fi
 fi

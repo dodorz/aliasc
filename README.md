@@ -2,87 +2,73 @@
 
 [English](README.md) | [中文](README.zh-CN.md)
 
-`aliasc` compiles one plain-text alias source file into fast, per-shell startup
-artifacts — for bash, zsh, sh/dash, fish, nushell, PowerShell, and cmd.
+**One alias file. Native startup code for every shell.**
 
-**The problem it solves.** Aliases multiply across machines and shells, each
-shell wants its own syntax (`alias x=...` vs `def x` vs `Set-Alias` vs doskey),
-and portable aliases can't say things like "use `bat` if it exists, else `cat`".
-aliasc keeps a single source of truth and pays the parsing cost once, at
-compile time: your shell startup only sources a generated file of native
-definitions — no DSL parser, no subprocess, no candidate probing at startup.
+`aliasc` reads a single plain-text source (`~/.config/alias` by default),
+written in a small shell-agnostic DSL, and compiles it into definitions each
+shell can load natively: bash, zsh, sh/dash, fish, nushell, PowerShell and
+cmd.exe.
+
+Compiling is the point. Otherwise the same alias problem gets solved
+differently in every shell:
+
+- **Syntax forks.** `alias x=…`, `function`, `def`, `Set-Alias`, `doskey` — the
+  same intent has to be written once per shell, and kept in sync by hand.
+- **Portable intent needs runtime logic.** "Use `bat` if installed, else `cat`"
+  is easy to say and awkward to write safely in five dialects.
+- **Startup work repeats.** Parsing a source file, probing commands, and
+  building functions on every new terminal is work whose result rarely changes.
+
+aliasc turns all three into a compile step. You edit one file; the compiler
+produces ordinary shell code for each target; the shell startup merely loads
+that code.
 
 ```
-~/.config/alias   (one DSL file, all shells)
-        │  aliasc init <shell>   (recompiles only when the manifest is stale)
+~/.config/alias                      one source, one language
+        │
+        │  aliasc init <shell>        freshness check + recompile when needed
         ▼
-~/.cache/aliasc/alias.<shell>            ← what the shell actually loads
-~/.cache/aliasc/alias.<shell>.manifest.json  ← freshness metadata
+${XDG_CACHE_HOME:-~/.cache}/aliasc/
+    alias.<shell>                    the generated, native definitions
+    alias.<shell>.manifest.json      what was compiled from what
 ```
+
+The artifact is plain shell code — you can read it, diff it, or source it by
+hand. The manifest is the compiler's memory: it records the target context, the
+compiler version, every input's mtime/size, and every output's content hash, so
+`init` knows when a recompile is actually necessary.
 
 ## Install
 
 ### Homebrew (macOS, Linux x64)
 
-This repository doubles as its own Homebrew tap:
+This repository is its own tap:
 
 ```sh
 brew tap dodorz/aliasc https://github.com/dodorz/aliasc
 brew install aliasc
 ```
 
-`aliasc` lands on PATH (the glue lives in `$(brew --prefix)/opt/aliasc/libexec`
-next to it, so recompiles never need the network). Add ONE line to your profile —
-the compiler keeps the artifact fresh itself:
-
-```sh
-# bash
-eval "$(aliasc init bash)"
-# zsh
-eval "$(aliasc init zsh)"
-# sh / dash
-eval "$(aliasc init posix)"
-```
-
-fish: `aliasc init fish | source` · PowerShell ($PROFILE):
-`Invoke-Expression (& aliasc init pwsh)`.
-
-nushell resolves `source` at parse time, so it cannot eval generated code or
-compile on demand. Run `aliasc init nu` once after installing (this writes
-`~/.cache/aliasc/alias.nu`), then put one line in `config.nu`:
-
-```nu
-source /path/to/aliasc/alias.nu
-```
-
-The dispatcher refreshes the artifact on every startup. Because nushell caches
-sourced files while parsing, edits land in the *next* session; `source
-~/.cache/aliasc/alias.nu` after `aliasc init nu` refreshes the current one.
-The nu artifact is pinned to `~/.cache/aliasc` (`ALIASC_CACHE_DIR` /
-`XDG_CACHE_HOME` do not apply to this backend).
+The compiler is linked into `PATH`; the glue scripts stay in
+`$(brew --prefix)/opt/aliasc/libexec`, so recompiling never needs the network.
 
 ### Scoop (Windows)
 
-The repository also carries a Scoop manifest, so no tap is needed:
-
 ```powershell
 scoop install https://raw.githubusercontent.com/dodorz/aliasc/master/Scoop/aliasc.json
-# then, in $PROFILE:
-Invoke-Expression (& aliasc init pwsh)
 ```
 
-`scoop install aliasc` works too once the manifest is added to a bucket. The
-manifest tracks `checksums.txt` through `autoupdate`.
+Once the manifest is in a bucket, `scoop install aliasc` is enough.
 
 ### Release bundle (any platform, no package manager)
 
-Each release publishes one `.zip` per platform containing the compiled binary
-plus the glue:
+Every release publishes a `.zip` per platform with the compiler and the glue
+for that platform. Install with the bundled installer:
 
 ```sh
-unzip -d aliasc aliasc-x86_64-unknown-linux-gnu.zip
+unzip -d aliasc aliasc-x86_64-unknown-linux-musl.zip
 cd aliasc
-./alias-install.sh --shell bash --profile ~/.bashrc   # copies glue, writes the activation line
+./alias-install.sh --shell bash --profile ~/.bashrc
 ```
 
 ```powershell
@@ -91,25 +77,17 @@ cd aliasc
 .\alias-install.ps1 -Shell pwsh -Profile $PROFILE
 ```
 
-`./alias-install.sh --no-compiler` installs the glue only; the fetcher then
-downloads the binary on first shell startup. Bare binaries are also published
-beside the zips (used by the bootstrap path and the Scoop manifest).
+`--no-compiler` / `-NoCompiler` installs the glue only; the first shell startup
+then downloads the matching compiler. Every bundle is offline-capable: the
+fetcher finds the compiler beside itself and never downloads. Releases also
+publish bare binaries for the bootstrap path and the Scoop manifest.
 
-Every bundle is self-contained: `alias-fetch.sh` finds the compiler beside
-itself and never downloads. The fetcher can also bootstrap a glue-only install
-from the loose binaries.
+### Minimal manual install
 
-### Minimal manual install (no installer)
-
-`alias-install.sh` insists on the whole glue set, but a POSIX-only setup needs
-just **three files** in one directory: `aliasc`, `alias.sh`, `alias-fetch.sh`
-(add `alias-fallback.sh` for the no-compiler fallback). All the dispatch logic
-is inside the binary — `${XDG_DATA_HOME:-~/.local/share}/aliasc` is the one
-location every dispatcher finds unaided, because `dash` cannot report its own
-path and has no other candidate.
-
-A release zip already bundles the compiler and the glue, so the install is a
-single download:
+A POSIX-only setup needs three files in one directory: `aliasc`, `alias.sh`,
+`alias-fetch.sh` (add `alias-fallback.sh` for the no-compiler fallback).
+fish and nushell add their own dispatcher (`alias.fish` / `alias.nu`);
+PowerShell uses `alias.ps1` + `alias-fallback.ps1`.
 
 ```sh
 VER=0.3.0                      # match the release tag
@@ -120,10 +98,10 @@ curl -fL --retry 3 -o "$tmp" \
   "https://github.com/dodorz/aliasc/releases/download/$VER/aliasc-x86_64-unknown-linux-musl.zip"
 unzip -o -d "$DIR" "$tmp"       # no unzip? python3 -m zipfile -e "$tmp" "$DIR"
 rm -f "$tmp"
-chmod +x "$DIR/aliasc" "$DIR/alias-fetch.sh"   # some extractors drop the mode
+chmod +x "$DIR/aliasc" "$DIR/alias-fetch.sh"
 
 mkdir -p ~/.config
-printf '[Common]\nhi=echo hello @1\n' > ~/.config/alias   # required
+printf '[Common]\nhi=echo hello @1\n' > ~/.config/alias
 ```
 
 Then add one line to the profile:
@@ -132,117 +110,341 @@ Then add one line to the profile:
 . "${XDG_DATA_HOME:-$HOME/.local/share}/aliasc/alias.sh"
 ```
 
-- Those files are the whole POSIX minimum: `alias.fish` / `alias.nu` /
-  `alias.ps1` are per-shell dispatchers, `alias-fallback.sh` /
-  `alias-fallback.ps1` are the degraded parsers used only when neither a
-  compiler nor an artifact exists, and `alias-install.sh` is the installer
-  itself.
-- fish and nushell need one extra file (`alias.fish` / `alias.nu`); both fall
-  back to the same data directory.
-- The `-gnu` asset requires glibc ≥ 2.39 (Ubuntu 24.04+, Debian 13+). The
-  download path detects older hosts and swaps to musl, but the *bundled* path
-  does not, so pick the musl archive when in doubt.
-- Glue in another directory still works for bash/zsh (they self-locate);
-  `dash` then needs `ALIASC_LIB_DIR` exported. `aliasc` need not be on `PATH`
-  (the glue uses the copy beside it), but `aliasc run` does.
+The default data directory is the fallback that even `dash` finds unaided,
+because `dash` cannot report where it was sourced from. Glue in another
+directory still works for bash/zsh (they self-locate); `dash` then needs
+`ALIASC_LIB_DIR` exported. `aliasc` does not have to be on `PATH` for activation
+(the glue uses the copy beside it), but it does for `aliasc run`.
+
+Release assets: pick the **musl** archive when in doubt. The `-gnu` build needs
+a recent glibc; the fetcher prefers musl on old glibc and retries with musl when
+the gnu binary cannot execute, while the bundle installer does not.
+
+## Activate
+
+One line per shell, then restart the shell (or source the profile):
+
+| Shell | Line for the profile | Artifact |
+| --- | --- | --- |
+| bash | `eval "$(aliasc init bash)"` | `alias.bash` |
+| zsh | `eval "$(aliasc init zsh)"` | `alias.zsh` |
+| sh, dash | `eval "$(aliasc init posix)"` | `alias.posix` |
+| fish | `aliasc init fish \| source` | `alias.fish` |
+| nushell | `source ~/.cache/aliasc/alias.nu` (after `aliasc init nu` once) | `~/.cache/aliasc/alias.nu` |
+| PowerShell 5.1 / 7+ | `Invoke-Expression (& aliasc init pwsh)` | `alias.pwsh.ps1` or `alias.powershell.ps1` |
+| cmd.exe + Clink | `aliasc init cmd > "%LOCALAPPDATA%\clink\aliasc.lua"` (once) | `alias.cmd` + `aliasc-runtime.cmd` + `alias.lua` |
+
+`aliasc init` is the whole contract: refresh the artifact, then print only the
+code that loads it. Freshness is decided from the manifest; stdout stays clean
+because the profile evals it, while compile notes and diagnostics go to stderr.
+A failed `init` prints nothing at all, so a truncated snippet can never execute.
+
+Two shell-specific caveats:
+
+- **nushell** resolves `source` at parse time and caches the file, so it cannot
+  eval generated code and the artifact path must already exist. Run
+  `aliasc init nu` once, then keep the literal `source ~/.cache/aliasc/alias.nu`
+  in `config.nu`. Edits land in the next session; `aliasc init nu` followed by
+  `source ~/.cache/aliasc/alias.nu` refreshes the current one. (With a custom
+  `--cache-dir`, keep the path that `init` prints instead.)
+- **PowerShell** definitions are emitted for a Windows target only; `pwsh` on
+  Linux/macOS is refused. The artifact is a `.ps1` file because PowerShell can
+  only dot-source a recognised script.
+
+Reloading a profile mid-session starts clean where the shell allows it: POSIX
+activation `unalias`es the names it is about to source, and PowerShell removes
+the functions of the previous generation, so a deleted definition does not
+linger there. On POSIX shells an already-defined function is simply overwritten;
+a definition removed from the source stays visible until you start a new shell.
 
 ## The alias source
 
-`~/.config/alias` (override with `ALIAS_FILE`). Format: `name=body`, grouped
-into `[Section]`s selected by target platform, distro, and environment.
+The default path is `~/.config/alias` (`ALIAS_FILE` overrides it). A minimal
+file:
 
 ```ini
-include "shared.alias"          # expanded relative to the including file
-
-[Common]                        # every target
-greet=printf "hello ${USER}\n" @1
-cat=?(bat, cat)                 # FirstAvailable shorthand: bat if installed, else cat
-pip=WithEnv(PIP_REQUIRE_VIRTUALENV=false) pip @*
-work=SetEnv(HTTP_PROXY=http://127.0.0.1:7890)
-nowork=UnsetEnv(HTTP_PROXY HTTPS_PROXY)
-pipe=grep -c @@                 # @@ is a literal @
-
-[UNIX]                          # Linux + macOS
-[macOS] [Ubuntu] [Debian] [Fedora] [Arch] [Windows] [WSL] [GitBash] [MSYS2]
+[Common]
+hi=echo hello @1
+cat=?(bat, cat)
 ```
 
-- **Sections** are platform/distro/environment selectors, not shell selectors:
-  `Common`, `UNIX`, `macOS`, `Windows`, `Ubuntu`, `Debian`, `Fedora`, `Arch`,
-  `WSL`, `GitBash`, `MSYS2`. Last definition of the same name (case-insensitive)
-  wins. `[Bash]`-style shell sections are reserved for future use.
-- **Arguments**: `@1`…`@9`, `@*` (all arguments). Bodies without any `@`
-  placeholder get `@*` appended automatically.
-- **Templates**: `FirstAvailable(a, b, …)` resolves to the first installed
-  command at *first invocation* (cached per session); `SetEnv(...)` /
-  `UnsetEnv(...)` / `WithEnv(...)` scope environment changes; `\cmd` in a body
-  forces the external command instead of recursing into the alias.
-- **Multi-line definitions**: entries may span lines while parentheses are
-  unbalanced — one `FirstAvailable` candidate per line reads best. Blank lines,
-  `#`/`;` comments, and trailing inline `#` comments are ignored inside them.
-- `alias.local` beside the main source is appended automatically (machine-local
-  overrides); `ShortcutMap.yaml` (see below) is another optional input.
-- Names are case-insensitive at resolution; generated entry points cover the
-  exact spelling and its all-lowercase form.
+The format is `name=body` entries grouped into `[Section]`s. Section headers and
+definitions are line-oriented; blank lines and comment lines are ignored.
+
+### Sections select the target, never the shell
+
+| Section | Active when |
+| --- | --- |
+| `[Common]` | always |
+| `[UNIX]` | Linux or macOS |
+| `[macOS]` | macOS |
+| `[Ubuntu]` `[Debian]` `[Fedora]` `[Arch]` | Linux with that distribution |
+| `[Windows]` | Windows (legacy cmd bodies &mdash; see below) |
+| `[WSL]` `[GitBash]` `[MSYS2]` | Windows target with that environment |
+
+The platform comes from `--platform` (default: auto-detect the host). On Linux,
+`--distro auto` reads `/etc/os-release` (`ID`/`ID_LIKE`); on Windows,
+`--environment auto` detects MSYS2 or Git Bash from the environment.
+
+One consequence worth knowing: auto-detection only happens when the platform is
+*also* `auto`. When cross-compiling, pass the distribution/environment explicitly
+(`--platform linux --distro ubuntu`, `--platform windows --environment gitbash`).
+Under WSL the Linux binary reports platform Linux, so `[UNIX]` and the distro
+sections apply; `[WSL]` is for Windows-targeted builds, where the environment can
+be named `wsl`.
+
+Unknown section names are reported as warnings and stay inactive. Shell-named
+sections (`[Bash]`, `[Zsh]`, …) are reserved: they warn and are never emitted —
+an alias is either portable or it belongs in `[Windows]` legacy form. The
+`Shell:<dialect>[...]` template form is rejected outright.
+
+### Argument placeholders
+
+Inside a body:
+
+| Placeholder | Meaning |
+| --- | --- |
+| `@1` … `@9` | the Nth argument |
+| `@*` | all arguments (must be an unquoted standalone word) |
+| `@@` | a literal `@` |
+
+A body without any placeholder gets all arguments appended automatically:
+`ll=ls -l` behaves like `ll=ls -l @*`. A body that mentions placeholders is
+emitted exactly as written.
+
+Arguments are forwarded per shell (`"$@"`, `$argv`, `@AliasArgs`, `%1…%9`), so
+quoting and re-splitting happen once, in the shell's own idiom.
+
+### Expressions
+
+**`FirstAvailable(a, b, …)`** (shorthand `?(a, b)`) picks the first candidate
+whose command is an *external* executable on `PATH`. It is probed once per
+session and cached; if nothing matches, the alias fails with status 127. Each
+candidate is a full command, so arguments are allowed:
+
+```ini
+cat=FirstAvailable(
+  bat --style=plain     # preferred
+  cat                   # fallback
+)
+```
+
+**Environment changes** are explicit statements, not inline prefixes
+(`FOO=bar cmd` is rejected as non-portable):
+
+```ini
+work   = SetEnv(HTTPS_PROXY=http://127.0.0.1:7890)
+nowork = UnsetEnv(HTTPS_PROXY HTTPS_PROXY)
+proxied=WithEnv(HTTPS_PROXY=http://127.0.0.1:7890) curl @*
+```
+
+`SetEnv`/`UnsetEnv` change the current session when the alias is invoked; `WithEnv`
+scopes the variables to one command (a subshell on POSIX shells). A `WithEnv`
+without a body applies the environment to the command you pass in:
+`run=WithEnv(MODE=prod)` makes `run cmd` execute `cmd` under `MODE=prod`.
+
+**`Seq(...)`** groups several commands into one definition, separated by commas
+or newlines; prefix a command with `&` to run it asynchronously:
+
+```ini
+init=Seq(
+  mkdir -p ~/.cache/app
+  &app --warmup
+  app @*
+)
+```
+
+**Commands** support pipelines (`|`), input redirection (`<`), output
+redirection (`>`, `>>`, and numbered forms such as `2>`), and file-descriptor
+duplication (`2>&1`). `${NAME}` reads an environment variable, `$(...)` inserts
+a command substitution, `'…'` and `"…"` quote literals, and nested aliases are
+resolved recursively.
+
+Forbidden in portable bodies: `;`, `&&`, `||`, backticks, and a `$NAME` without
+braces. Use `Seq` for sequencing, `${NAME}` for environment reads.
+
+### Comments and multi-line entries
+
+`#` starts a comment outside quotes; a line whose first non-space character is
+`;` is also a comment. Definitions may span several lines while parentheses are
+unbalanced, which is what makes `FirstAvailable` and `Seq` readable. Continuation
+lines are trimmed.
+
+```ini
+[Common]
+pkg=?(apt-get, brew) @*    # one line, one comment
+
+tools=FirstAvailable(
+  fd
+  find                    # comments are allowed inside
+)
+```
+
+### Names
+
+Names are case-insensitive. The database keeps the last active definition with
+a given name, so a later section, a later include, or `alias.local` overrides an
+earlier entry. POSIX-like shells, fish and nushell get both the spelling from the
+source and an all-lowercase variant; PowerShell and cmd resolve names
+case-insensitively.
+
+Emitted names must start with an ASCII letter or `_` and may contain
+alphanumerics, `_` and `-`. The names `raw`, `alias-show` and `alias-search` are
+reserved for the built-in helpers. POSIX reserved words (`if`, `time`, `export`,
+…) are rejected for POSIX-like targets. These checks run before anything is
+written, so a name that cannot be emitted fails the compile instead of
+producing broken startup code.
+
+### Includes and local overrides
+
+```ini
+include "shared.alias"     # path relative to the including file
+```
+
+`include` is allowed only at top level (before the first section), may be
+nested, and is tracked by the manifest. A missing include is a warning, not an
+error; a cycle is an error.
+
+`alias.local` next to the source is appended automatically. It may define names
+without a section and is the intended place for machine-specific overrides —
+it is not meant to be committed:
+
+```ini
+# ~/.config/alias.local
+pkg=apt-get @*
+```
+
+Precedence, lowest to highest: the ShortcutMap, the main source and its
+includes, `alias.local`. `--no-local` ignores `alias.local`.
+
+### Legacy `[Windows]` bodies
+
+Definitions under `[Windows]` whose body does *not* start with
+`SetEnv(`/`UnsetEnv(`/`WithEnv(` are passed through as cmd.exe command text
+instead of being parsed as portable DSL. On the cmd backend they run through the
+generated runtime, which forwards arguments (`@*` becomes `%1…%9`, and arguments
+are appended when the body mentions none); every other shell wraps the literal
+body as `cmd.exe /d /c "<body>"`.
+
+This is a compatibility hatch for cmd-only definitions, not a portable form. If
+you want the same behaviour everywhere, write the portable version instead.
+
+## Bypassing an alias
+
+Every artifact provides a uniform escape hatch:
+
+```sh
+raw ls -la                    # run the external command, not the alias
+```
+
+Native spellings also work: `command ls` (POSIX shells, fish), `^ls` (nushell),
+`ls.exe` or `& (Get-Command ls -CommandType Application).Path` (PowerShell),
+`cmd /c ls` (cmd). On POSIX shells `\ls` is *not* a bypass — aliasc emits
+functions, and a backslash only affects alias expansion.
+
+A definition whose first command word is its own name is automatically marked
+external, so this works without an escape:
+
+```ini
+ls=ls --color=auto
+```
+
+Two inspection helpers exist in every shell:
+
+```sh
+alias-show                 # list the loaded alias names
+alias-search pkg           # name:, section:, definition: for one alias
+```
 
 ## ShortcutMap (optional)
 
-A YAML file (default `$HOME/.config/ShortcutMap.yaml`, else beside the alias
-source) expanded at compile time into ordinary definitions — data, not runtime
-machinery:
+A YAML file (`~/.config/ShortcutMap.yaml`, else beside the source) is expanded
+at compile time into ordinary definitions. It is data, not runtime machinery.
 
 ```yaml
 Config:
-  Foo: ~/.foo            # → EditFooConfig (opens ${EDITOR})
+  Foo: ~/.foo                  # → EditFooConfig  (${EDITOR} path)
 
 History:
-  Bash: ~/.bash_history
+  Bash: ~/.bash_history        # → EditBashHistory (${EDITOR} path)
 
 Log:
-  App: /var/log/app.log  # → ViewAppLog (uses ${LOGVIEWER})
+  App: /var/log/app.log        # → ViewAppLog     (${LOGVIEWER} path)
 
-aliases:                  # free-form escape hatch
+aliases:                       # free-form DSL escape hatch
   Custom: printf custom
 
-Forward:                  # reads Host entries from ~/.ssh/config
-  Syncthing: 8384         # → ForwardMacSyncthing = ssh -N -L 8384:... mac
+Forward:                       # reads Host entries from ~/.ssh/config
+  Syncthing: 8384              # → ForwardMacSyncthing = ssh -N -L 8384:… mac
   apps:
     Jellyfin:
       remote_port: 8096
       local_port: 18096
 ```
 
-Definitions from the main source and `alias.local` override ShortcutMap
-entries with the same name. Values are treated as data and quoted before being
-inserted into the DSL; Windows-style paths keep their backslashes literally.
+Details:
+
+- `Config`/`History` use `$EDITOR`; `Log` uses `$LOGVIEWER`. Values are treated
+  as data and quoted before entering the DSL, so Windows paths keep their
+  backslashes.
+- `aliases` values are DSL bodies, not quoted data.
+- `Forward` generates `ssh -N -o ExitOnForwardFailure=yes -L … <host>` for each
+  selected SSH host. By default every concrete `Host` from
+  `~/.ssh/config` is selected (`*`, `?`, `!` entries are skipped); `hosts:`
+  narrows the set (a list of names, or `ssh-name: name-fragment` mapping),
+  `exclude_hosts` / `exclude_users` filter it, and `apps` may be a port or an
+  object with `port`/`remote_port`, `local_port`, `bind`, `remote_host`.
+  Generated names are `Forward<HostFragment><App>` (`github.com` → `GithubCom`).
+- A definition with the same name in the source or `alias.local` wins.
+- The file and the SSH config files it reads are tracked inputs, so changes
+  trigger a recompile. `--shortcut-map PATH` overrides the lookup,
+  `--no-shortcut-map` disables it.
 
 ## CLI
 
-```sh
-aliasc compile --shell posix --platform linux --source ~/.config/alias --output out.sh
-aliasc validate --shell pwsh --platform windows --source C:\path\to\alias
-aliasc list --shell bash --platform linux --source ...        # names (--format tsv: name<TAB>body)
-aliasc search --shell bash --platform linux --source ... proxy
-aliasc explain --shell bash --platform linux --source ... pkg  # what an alias expands to
-aliasc run update -- --deep            # execute a definition outside any shell
-aliasc init bash                       # print the profile code (refresh artifact first)
+```
+aliasc init     <shell> [--source] [--cache-dir] [--platform] [--distro] [--environment] [--force] [--print-artifact-path]
+aliasc compile  --shell S --source FILE --output FILE [context flags]
+aliasc validate --shell S --source FILE [context flags]
+aliasc list     --shell S --source FILE [--format name|tsv] [context flags]
+aliasc search   --shell S --source FILE PATTERN... [context flags]
+aliasc explain  --shell S --source FILE NAME [context flags]
+aliasc run      [--source FILE] [context flags] NAME [ARGS...]
 ```
 
-`aliasc init <shell>` is the single entry point the profile uses: it resolves
-the target context, compares the manifest against the compiler version, tracked
-input mtimes and output hashes, recompiles only when something changed, and
-prints shell-specific loading code (plus a diagnostic-free stdout — the output
-is eval-ed). `--print-artifact-path` prints just the artifact path, `--force`
-recompiles unconditionally, and `--source` / `--cache-dir` / `--platform` /
-`--distro` / `--environment` override the defaults.
+Context flags are `--platform`, `--distro`, `--environment`, `--no-local`,
+`--shortcut-map PATH` and `--no-shortcut-map`. `--source` is required for the
+inspection commands and optional for `init`/`run`, where it defaults to
+`$ALIAS_FILE` then `~/.config/alias`.
 
-### Running aliases outside the shell
+| Command | What it does |
+| --- | --- |
+| `init` | Refresh `<shell>`'s artifact and print the code that loads it. `--print-artifact-path` prints only the path; `--force` recompiles unconditionally. |
+| `compile` | Write the artifact to `--output` plus `<output>.manifest.json`. For cmd this also writes `aliasc-runtime.cmd` and `alias.lua` beside it. |
+| `validate` | Parse the source and print the diagnostics, writing nothing. |
+| `list` | Print the names active for the target; `--format tsv` prints `name<TAB>definition` (flattened, control characters escaped). |
+| `search` | Print `name<TAB>source` for aliases whose name contains every pattern, case-insensitively. |
+| `explain` | Print `name`, `source`, and `mode` (`portable` or `legacy-cmd`) for one alias. |
+| `run` | Execute one definition outside the shell (see below). |
 
-Shell functions do not cross process boundaries, so parents that exec programs
-directly never see your aliases: `sudo`, `env`, `xargs`, cron, `ssh host cmd`.
-`aliasc run NAME [-- args...]` closes that gap: it resolves the definition for
-the current target context (sections, `FirstAvailable` probing, `WithEnv`)
-and executes it in a fresh `sh`. Because `aliasc` itself is a real binary on
-PATH, `sudo` is happy to run it:
+Diagnostics have the form `file:line:col: error|warning: message` followed by the
+offending line and a caret; includes add their stack. A definition that fails to
+parse is reported and skipped, while the rest of the source still compiles — the
+useful behaviour for `init`, which would otherwise take every valid alias down
+with one typo.
+
+Artifact names: `alias.posix`, `alias.bash`, `alias.zsh`, `alias.fish`,
+`alias.nu`, `alias.pwsh.ps1`, `alias.powershell.ps1`, and for cmd the trio
+`alias.cmd`, `aliasc-runtime.cmd`, `alias.lua`. The cache directory is
+`$ALIASC_CACHE_DIR`, else `${XDG_CACHE_HOME:-~/.cache}/aliasc`.
+
+## Running aliases outside the shell
+
+Shell functions do not cross process boundaries, so parents that execute
+programs directly never see them: `sudo`, `env`, `xargs`, cron, `ssh host cmd`.
+`aliasc run` closes that gap by resolving the definition for the current target
+context (sections, `FirstAvailable` probing, `WithEnv`), then running it in a
+fresh `sh`.
 
 ```sh
 sudo aliasc run update-system
@@ -250,130 +452,99 @@ sudo aliasc run pip -- install -U rich
 sudo "$(command -v aliasc)" run backup   # when the brew bin is not in sudo's secure_path
 ```
 
-`--source` defaults to `$ALIAS_FILE`, then `~/.config/alias`; child exit codes
-propagate. `SetEnv`/`UnsetEnv` definitions have no command to execute and are
-rejected. (Remote hosts are a deployment concern: they need their own aliasc
-or shim copy.)
+Arguments after the name are forwarded to the alias; `--` is accepted but not
+required. The child's exit status becomes aliasc's. `SetEnv`/`UnsetEnv`
+definitions have no command to execute and are rejected with an explanation.
+This requires a POSIX `sh` on `PATH` (on Windows, Git for Windows provides one).
+Remote hosts are a deployment concern: they need their own aliasc or a shim.
 
-`--shell` accepts `posix`, `bash`, `zsh`, `fish`, `nu`, `powershell`/`pwsh`,
-`cmd`. `powershell`/`pwsh` require a Windows target context; cross-compilation
-from any host is supported (`--platform`, `--distro`, `--environment` default
-to auto-detection, `--no-local` / `--shortcut-map` / `--no-shortcut-map`
-control extra inputs). Every compile writes a manifest recording the resolved
-context, tracked inputs (mtimes), and content hashes.
+## Glue, and what happens when the compiler is missing
 
-## Shell integration
-
-The profile line is a single `aliasc init <shell>` — except in nushell, whose
-parser resolves `source` before running the file. The compiler checks the
-manifest (target context, compiler version, tracked input mtimes, output hashes),
-recompiles only when something changed, and prints the code that loads the cached
-artifact. Startup costs one binary invocation — the old
-`sh` + `awk` + `find` pipeline is gone. Definitions from the previous
-generation are dropped before the new artifact is sourced.
-
-| Shell | Profile line | Artifact |
-| --- | --- | --- |
-| bash | `eval "$(aliasc init bash)"` | `alias.bash` |
-| zsh | `eval "$(aliasc init zsh)"` | `alias.zsh` |
-| sh, dash | `eval "$(aliasc init posix)"` | `alias.posix` |
-| fish | `aliasc init fish \| source` | `alias.fish` |
-| nushell | `source /path/to/aliasc/alias.nu` (after `aliasc init nu` once) | `~/.cache/aliasc/alias.nu` |
-| PowerShell 5.1 / 7+ | `Invoke-Expression (& aliasc init pwsh)` | `alias.pwsh.ps1` |
-| cmd.exe + Clink | `aliasc init cmd > "%LOCALAPPDATA%\clink\aliasc.lua"` (once) | `alias.cmd` + `aliasc-runtime.cmd` + `alias.lua` |
-
-`aliasc init` writes nothing to stdout when it fails: the output is eval-ed, so
-a half-printed snippet must never execute. Diagnostics and compile notes go to
-stderr, which stays connected.
-
-### The glue
-
-Package managers (`brew`, `scoop`, `cargo`) put `aliasc` on PATH and need none
-of these for the happy path; they exist for release bundles and bootstrap
-installs. Every dispatcher finds the compiler beside itself, then on PATH, then
-through the fetcher.
+Package managers put `aliasc` on `PATH` and need none of this. The glue exists
+for release bundles and hand installs. Every dispatcher accepts `ALIASC_BINARY`;
+otherwise it finds the compiler beside itself, on `PATH`, or through the fetcher.
 
 | File | Role |
 | --- | --- |
-| `alias.sh` / `alias.fish` / `alias.nu` / `alias.ps1` | Per-shell dispatchers: run `aliasc init <shell>` and source/eval its stdout; fall back to the last good artifact or the degraded parser when no compiler can be reached. |
-| `alias-fetch.sh` | Bootstrap downloader only: reports `--print-binary-path`, downloads the platform-matched binary (glibc/musl detection, curl→wget fallback) and caches it under `${XDG_CACHE_HOME:-~/.cache}/aliasc/bin`. |
-| `alias-fallback.sh` | POSIX-only degraded parser, used when no compiler *and* no artifact exists. |
-| `alias-fallback.ps1` | The PowerShell equivalent for 5.1/7+: sections, `include`, multi-line bodies, `FirstAvailable`, `SetEnv`/`UnsetEnv`/`WithEnv`, single commands, pipelines, `${ENV}`, `@N`/`@*`, `\cmd`. |
-| `alias-install.sh` / `alias-install.ps1` | Bundle installers: copy the glue (and bundled compiler) into one directory and write the activation line; `--uninstall` restores the profile byte-for-byte. |
+| `alias.sh` / `alias.fish` / `alias.nu` / `alias.ps1` | Per-shell activators: run `aliasc init <shell>` and load its stdout; fall back to the last good artifact, then (POSIX/PowerShell only) to the degraded parser. |
+| `alias-fetch.sh` | Bootstrap downloader: prints `--print-binary-path`, downloads the platform-matched binary (curl → wget, glibc/musl detection) into the binary cache. |
+| `alias-fallback.sh` | Degraded POSIX parser, used only when there is neither a compiler nor an artifact. |
+| `alias-fallback.ps1` | The PowerShell equivalent for 5.1/7+: sections, `include`, multi-line bodies, `FirstAvailable`, `SetEnv`/`UnsetEnv`/`WithEnv`, pipelines, `${ENV}`, `@N`/`@*`, `\cmd`. |
+| `alias-install.sh` / `alias-install.ps1` | Bundle installers: copy the glue (and compiler) into one directory, write the activation line, and reverse both with `--uninstall`. |
 
-The dispatchers look beside themselves then at
-`${XDG_DATA_HOME:-~/.local/share}/aliasc` (`ALIASC_LIB_DIR` wins outright).
-Under dash, which cannot report the sourced path, only the data-directory
-install works.
+Degraded behaviour by situation:
 
-### Degraded paths
-
-| Situation | POSIX | fish / nu / PowerShell |
+| Situation | POSIX | fish / nushell / PowerShell |
 | --- | --- | --- |
-| Compiler present, artifact fresh | load artifact | load artifact |
-| Compiler present, artifact stale | recompile, then load | recompile, then load |
-| Compiler missing, artifact exists | reuse the last good artifact | reuse the last good artifact |
-| Compiler missing, no artifact | `alias-fallback.sh` parses the DSL | PowerShell: `alias-fallback.ps1`; fish/nu: error, no aliases |
+| compiler present, manifest fresh | load artifact | load artifact |
+| compiler present, manifest stale | recompile, then load | recompile, then load |
+| compiler missing, artifact exists | reuse last good artifact | reuse last good artifact |
+| compiler missing, no artifact | parse with `alias-fallback.sh` | PowerShell: `alias-fallback.ps1`; fish/nushell: no aliases, with a message |
 
-`cmd.exe` has no `eval`, so `aliasc init cmd` prints a Clink stub that loads the
-generated `alias.lua`. The Lua hook rewrites an alias name into
-`call "<runtime>" NAME …` before Clink executes the line; plain cmd.exe users
-can instead run `doskey /macrofile="<path from --print-artifact-path>"`. The Lua
-alias list is baked in at compile time, so re-run the stub after editing the
-alias source.
-
-## Bypassing an alias
-
-Every artifact defines a uniform escape hatch:
-
-```sh
-raw ls --all      # runs the external ls, ignoring the alias
-```
-
-Per-shell native spellings: `command ls` (POSIX shells, fish), `^ls`
-(nushell), `ls.exe` or `& (Get-Command ls -CommandType Application).Path`
-(PowerShell), `cmd /c ls` (cmd). On POSIX shells `\ls` is *not* a bypass —
-aliasc emits functions, and a backslash only affects alias expansion, so it
-still runs the alias body.
-
-For process boundaries that functions cannot cross (`sudo`, cron, `xargs`),
-use `aliasc run` — see [Running aliases outside the shell](#running-aliases-outside-the-shell).
+`cmd.exe` has no `eval`, so `aliasc init cmd` prints a Clink Lua stub that loads
+the generated `alias.lua`. The stub rewrites an alias name into
+`call "<runtime>" NAME …` before Clink executes the line. Plain cmd.exe users can
+instead use `doskey /macrofile="<path from --print-artifact-path>"`. The alias
+list is baked into the compiled Lua, so re-run the redirect after editing the
+source (`aliasc init cmd > "%LOCALAPPDATA%\clink\aliasc.lua"`).
 
 ## Environment variables
 
-| Variable | Meaning |
-| --- | --- |
-| `ALIAS_FILE` | Alias source path (default `~/.config/alias`) |
-| `ALIASDSL_NOLOAD=1` | Activators exit without loading (for one-off tests) |
-| `ALIASC_CACHE_DIR` | Artifact cache (default `${XDG_CACHE_HOME:-~/.cache}/aliasc`) |
-| `ALIASC_LIB_DIR` | Directory holding the glue (activators normally locate it themselves) |
-| `ALIASC_FALLBACK`, `ALIASC_FETCHER` | Explicit paths for the fallback parser and the bootstrap fetcher |
-| `ALIASC_BINARY` | Use this existing compiler; skips the PATH/side-by-side/fetcher search |
-| `ALIASC_BINARY_CACHE_DIR` | Compiler download cache (default `.../aliasc/bin`) |
-| `ALIASC_REPOSITORY`, `ALIASC_RELEASE` | Download source (default `dodorz/aliasc`, `latest`) |
-| `ALIASC_PLATFORM` | Platform override for the PowerShell activator |
-| `ALIASC_SSH_CONFIG` | SSH config read by the ShortcutMap `Forward` section |
+| Variable | Used by | Meaning |
+| --- | --- | --- |
+| `ALIAS_FILE` | binary, glue | Alias source path (default `~/.config/alias`) |
+| `ALIASC_CACHE_DIR` | binary, glue | Artifact cache (default `${XDG_CACHE_HOME:-~/.cache}/aliasc`) |
+| `ALIASC_LIB_DIR` | glue | Directory holding the glue; normally self-located |
+| `ALIASC_BINARY` | glue | Use this compiler; skips the PATH/side-by-side/fetcher search |
+| `ALIASC_FETCHER`, `ALIASC_FALLBACK` | glue | Explicit paths for the bootstrap fetcher and the fallback parser |
+| `ALIASC_BINARY_CACHE_DIR` | fetcher | Compiler download cache (default `…/aliasc/bin`) |
+| `ALIASC_REPOSITORY`, `ALIASC_RELEASE` | fetcher | Download source (default `dodorz/aliasc`, `latest`) |
+| `ALIASC_PLATFORM` | PowerShell activator | Platform to compile for (PowerShell requires `windows`) |
+| `ALIASC_SSH_CONFIG` | compiler | SSH config read by the ShortcutMap `Forward` section |
+| `ALIASDSL_NOLOAD=1` | glue | Activate nothing (for one-off tests) |
+| `XDG_CACHE_HOME` | binary, glue | Base for the artifact cache |
+| `XDG_DATA_HOME` | glue | Base for the default install/data directory |
 
-## Build from source
+## Troubleshooting
+
+- **Nothing loaded, no error.** Run `aliasc init <shell>` by hand. A missing
+  source is the usual cause; `init` reports it on stderr and exits non-zero.
+- **Edits do not show up.** The manifest compares mtimes and sizes; a same-size,
+  same-timestamp rewrite can be missed — run `init --force`. In nushell, edits
+  apply to the next session; in cmd, re-run the Clink redirect.
+- **`cannot be emitted` / reserved name.** The target shell cannot express that
+  definition (invalid character, or a POSIX reserved word). Rename it or move it
+  to the appropriate target.
+- **PowerShell refuses to compile.** `powershell`/`pwsh` artifacts require a
+  Windows target; use `--platform windows` when cross-compiling.
+- **Bootstrap download fails.** `alias-fetch.sh` needs `curl` or `wget` and
+  network access; a release bundle avoids both by shipping the compiler.
+- **`dash` cannot find the glue.** It cannot report its own path; keep the glue
+  in the data directory or export `ALIASC_LIB_DIR`.
+- **Where is the artifact?** `aliasc init <shell> --print-artifact-path`.
+- **`aliasc run` fails.** It executes through `sh`; on Windows that means Git for
+  Windows (or another POSIX sh) must be on `PATH`.
+
+## Build and release
 
 ```sh
 cargo build --release        # target/release/aliasc
-cargo test                   # unit + fixture-driven shell integration tests
+cargo test                   # unit tests + fixture-driven integration tests
 ```
 
-Rust stable; no runtime dependencies outside the standard library beyond
-`clap` and `serde`/`serde_yaml`.
+Rust stable. Integration tests that need bash, zsh, fish, nushell or pwsh skip
+themselves when the shell is unavailable.
 
-## Releases
+The version has one source of truth: `Cargo.toml` (and `Cargo.lock`, which must
+agree). `build.rs` embeds it as `ALIASC_VERSION` and rejects anything that is not
+`MAJOR.MINOR.PATCH`. Every push builds all targets; a matching `MAJOR.MINOR.PATCH`
+(or `v`-prefixed) tag publishes the bare binaries, per-platform `.zip` bundles
+and `checksums.txt`. Targets: Linux x64 (gnu + musl), macOS Intel/Apple Silicon,
+Windows x64/x86/ARM64, and Android ARM64 (Termux).
 
-GitHub Actions builds Linux x64 (glibc + musl), macOS Intel/Apple Silicon,
-Windows x64/x86/ARM64, and Android ARM64 (Termux) on every push; a
-`MAJOR.MINOR.PATCH` tag (optionally `v`-prefixed) matching the version in
-`Cargo.toml` — the single source of truth — publishes a release with all
-binaries, per-platform zip bundles, and `checksums.txt`. `Cargo.lock` must
-carry the same version or `--locked` builds fail. Because the Homebrew formula
-in this repository's default branch points at release assets, tag and publish
-the release first, then commit the formula's version/checksum bump.
+Because the Homebrew formula points at release assets, publish the release
+first, then commit the formula's version/checksum bump. The same applies to the
+Scoop manifest.
 
 ## License
 

@@ -1,29 +1,35 @@
 #!/bin/sh
-# alias-fetch.sh - fetch (download + cache) the aliasc compiler binary.
+# alias-fetch.sh - provision the aliasc compiler, then run it.
 #
-# Responsibility: binary provisioning ONLY. Never parses the alias DSL and
-# never writes shell code; it just guarantees that a matching release binary
-# exists in the cache and then execs it.
-#
-# If an `aliasc` (or `aliasc.exe`) executable sits next to this script, that
-# bundled compiler is used as-is and nothing is downloaded.
-#
-# Companion: alias.sh / .fish / .nu / .ps1 (dispatch) and alias-fallback.* (degraded).
+# Ensures a release binary for this platform exists in the binary cache and
+# prints its path or execs it. This script never parses the alias DSL and never
+# writes shell code; provisioning the compiler is its only job. A compiler
+# bundled beside this file always wins and no download is attempted.
 #
 # Usage:
 #   alias-fetch.sh [OPTIONS] [-- COMMAND...]
 #
 # Options:
-#   --force              Force re-download even if binary already exists
-#   --platform PLATFORM  Override platform detection (e.g. linux-x86_64-musl)
-#   --list-platforms     List available platform identifiers and exit
-#   --print-binary-path  Print the cached binary path and exit
-#   --help               Show this help message and exit
+#   --force              Re-download even when a cached binary exists
+#   --platform ID        Override platform detection (see the identifiers below)
+#   --list-platforms     Print the accepted platform identifiers and exit
+#   --print-binary-path  Print the binary path and exit
+#   --help               Show this help
 #
 # Platform identifiers:
 #   linux-x86_64-gnu, linux-x86_64-musl, linux-aarch64-android,
 #   darwin-x86_64, darwin-aarch64,
 #   windows-x86_64, windows-i686, windows-aarch64
+#
+# Cache:       ${ALIASC_BINARY_CACHE_DIR:-${XDG_CACHE_HOME:-~/.cache}/aliasc/bin}
+# Download:    https://github.com/${ALIASC_REPOSITORY:-dodorz/aliasc}/releases/${ALIASC_RELEASE:-latest}/download/…
+#
+# The downloader uses curl and falls back to wget. On Linux it probes glibc
+# before choosing between the gnu and the static musl build, and retries with
+# musl when the gnu binary cannot execute (too old a glibc).
+#
+# With a COMMAND, the cached binary is exec-ed with those arguments; without
+# one, the script provisions the binary and exits quietly.
 
 set -u
 
@@ -37,7 +43,7 @@ fail() {
 }
 
 usage() {
-    sed -n '2,/^$/{ s/^# \?//; p; }' "$0" >&2
+    sed -n '2,/^$/{ s/^# \{0,1\}//; p; }' "$0" >&2
     exit 0
 }
 

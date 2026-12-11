@@ -1,24 +1,36 @@
 #!/bin/sh
-# alias-install.sh - install the aliasc glue scripts from a release bundle.
+# alias-install.sh - install the aliasc glue from a release bundle.
 #
-# Copies the compiler and the glue into one directory, then tells you which line
-# to add to your shell profile (or adds it for you with --profile).
+# Copies the compiler (unless --no-compiler) and the glue scripts into one
+# directory, then prints the profile line that activates aliasc. With --profile
+# the line is appended for you; --uninstall reverses both steps and leaves the
+# rest of the profile untouched.
 #
 # Usage:
 #   ./alias-install.sh [OPTIONS]
 #
 # Options:
-#   --shell NAME     Shell to activate: posix, bash, zsh, fish, nu (default: infer
-#                    from $SHELL, else posix)
-#   --dir PATH       Install directory (default ${XDG_DATA_HOME:-~/.local/share}/aliasc)
-#   --profile FILE   Append the activation line to FILE (created if missing).
-#                    Nothing is written unless this option is given.
-#   --no-compiler    Do not copy the compiler binary; rely on alias-fetch.sh
-#                    downloading it on first use
-#   --uninstall      Remove the installed glue (and the profile line, if --profile)
-#   --force          Overwrite an existing install
-#   --dry-run        Print what would happen without touching the filesystem
-#   --help           Show this help
+#   --shell NAME      Shell to activate: posix, bash, zsh, fish, nu, pwsh, powershell
+#                     (default: inferred from $SHELL, else posix)
+#   --dir PATH        Install directory (default ${XDG_DATA_HOME:-~/.local/share}/aliasc)
+#   --profile FILE    Append the activation block to FILE (created if missing);
+#                     nothing is written to any profile without this option
+#   --no-compiler     Install the glue only; alias-fetch.sh downloads the compiler
+#                     on first use instead
+#   --uninstall       Remove the glue, and the activation block when --profile is given
+#   --force           Overwrite an existing install
+#   --dry-run         Print what would happen without touching the filesystem
+#   --help            Show this help
+#
+# What gets installed: the compiler plus alias.sh, alias.fish, alias.nu,
+# alias.ps1, alias-fetch.sh, alias-fallback.sh and alias-fallback.ps1. The
+# activators locate the rest of the glue beside themselves, which is why the
+# files must stay together in one directory.
+#
+# Examples:
+#   ./alias-install.sh --shell bash --profile ~/.bashrc
+#   ./alias-install.sh --shell nu
+#   ./alias-install.sh --uninstall --profile ~/.bashrc
 #
 # Exit status: 0 on success, 1 on any failure.
 

@@ -1,18 +1,19 @@
 #!/bin/sh
-# alias-fallback.sh - POSIX-only degraded parser, used when no compiler exists.
+# alias-fallback.sh - degraded POSIX parser, used only when no compiler and no
+# artifact are available.
 #
-# Responsibility: turn the alias DSL into POSIX shell functions without the Rust
-# compiler. Slow and partial by design - it exists so a broken download never
-# leaves a shell without aliases.
+# Parses the alias DSL directly into POSIX shell functions so that a broken
+# download or an offline machine never leaves a shell without aliases. It is
+# intentionally partial and slower than the compiler: it exists as a safety net,
+# not as an alternative implementation.
 #
-# This file is POSIX-only ON PURPOSE and must not be "shared" with the other
-# activators. It works by eval-ing POSIX function bodies (`export`, `unset`,
-# `$(...)`); fish needs `set -gx`, nushell needs `$env.X =`, PowerShell needs
-# `$env:X =`. Generating those from here would mean reimplementing the compiler
-# backends in shell. When the compiler is missing, the non-POSIX activators
-# reuse the last good artifact instead.
+# This file is POSIX-only on purpose and is not shared with the other
+# activators. It works by emitting POSIX bodies (`export`, `unset`, `$(...)`);
+# fish needs `set -gx`, nushell needs `$env.X =`, PowerShell needs `$env:X =`.
+# Generating those here would mean reimplementing the compiler backends in
+# shell, so the non-POSIX activators reuse the last good artifact instead.
 #
-# Sourced by alias.sh. Provides __aliasc_fallback_load and friends.
+# Sourced by alias.sh; provides __aliasc_fallback_load and its helpers.
 
 # FirstAvailable candidate probing, mirroring the compiler's generated helper:
 # the artifact normally defines this, but the fallback runs when it cannot.

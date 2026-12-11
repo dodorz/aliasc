@@ -1,22 +1,20 @@
 #!/usr/bin/env nu
 # alias.nu - nushell activator.
 #
-# Responsibility: refresh the nushell artifact and source it into the CURRENT
-# session.
+# Refreshes the nushell artifact and sources it into the current session.
 #
-# Unlike the other shells this file cannot eval generated code: nushell resolves
-# `source` at *parse* time and caches the file, so the path must be a literal
-# and the file must already exist. The nu artifact is therefore pinned to
-# `~/.cache/aliasc/alias.nu` (ALIASC_CACHE_DIR / XDG_CACHE_HOME do not apply to
-# the nu backend, which does not matter because init can always write there).
-# Because the file is read at parse time, definitions refreshed here take effect
-# in the NEXT session; run `aliasc init nu` then `source ~/.cache/aliasc/alias.nu`
-# to refresh the current one.
+# nushell resolves `source` while parsing and then caches the file, so it cannot
+# eval generated code: the path must be a literal that already exists. This file
+# therefore pins the artifact to ~/.cache/aliasc/alias.nu (ALIASC_CACHE_DIR and
+# XDG_CACHE_HOME do not apply on this path), and freshly compiled definitions are
+# visible in the NEXT session. To apply edits to the current one, run `aliasc
+# init nu` and then `source ~/.cache/aliasc/alias.nu`.
 #
-# Find order: ALIASC_BINARY, compiler beside this file, `aliasc` on PATH, then
-# the bundled fetcher as a bootstrap. There is no nushell fallback parser.
+# Compiler search order: ALIASC_BINARY, beside this file, `aliasc` on PATH, then
+# the bundled fetcher. nushell has no degraded parser, so if the artifact is
+# missing the `source` at the end of this file fails at parse time.
 #
-# Install it yourself from config.nu:  source /path/to/aliasc/alias.nu
+# Activate from config.nu:  source /path/to/aliasc/alias.nu
 
 if (($env.ALIASDSL_NOLOAD? | default '') == '1') {
     return
@@ -66,7 +64,7 @@ if $compiler != '' and ($compiler | path exists) {
         print --stderr ($run.stderr | str trim)
     }
 } else {
-    print --stderr 'aliasc: init failed; using the previous artifact'
+    print --stderr 'aliasc: no compiler available; sourcing the previous artifact'
 }
 
 # Fails at parse time when no artifact exists yet: run `aliasc init nu` once.

@@ -1,17 +1,16 @@
 #!/usr/bin/env fish
-# alias.fish - fish shell activator.
+# alias.fish - fish activator.
 #
-# Responsibility: put the generated aliases into the CURRENT fish session.
-# `aliasc init fish` refreshes the artifact (manifest freshness check +
-# recompile) and prints the `source` line; this file only finds the compiler
-# and evals that output.
+# Loads the compiled definitions into the current fish session. `aliasc init
+# fish` refreshes the artifact when its manifest is stale and prints the line
+# that sources it, so this file only finds the compiler and evals that output.
 #
-# Find order: compiler beside this file, `aliasc` on PATH, then the bundled
-# fetcher as a bootstrap. There is no fish fallback parser: the POSIX fallback
-# works by eval-ing POSIX function bodies, which fish cannot consume. If no
-# artifact can be produced the session starts without aliases and says why.
+# Compiler search order: beside this file, `aliasc` on PATH, then the bundled
+# fetcher as a bootstrap. fish has no degraded parser (the POSIX fallback emits
+# `export`/`"$@"` bodies that fish cannot eval), so without an artifact the
+# session starts without aliases and says why.
 #
-# Install it yourself, e.g. copy or symlink to ~/.config/fish/conf.d/alias.fish
+# Activate with:  copy or symlink this file into ~/.config/fish/conf.d/
 
 if set -q ALIASDSL_NOLOAD; and test "$ALIASDSL_NOLOAD" = 1
     return 0
@@ -77,9 +76,9 @@ end
 # Degraded mode: reuse the last good artifact before giving up.
 set -l artifact $ALIASC_CACHE_DIR/alias.fish
 if test -r $artifact
-    echo "aliasc: init failed; reusing $artifact" >&2
+    echo "aliasc: refresh failed; sourcing the last good artifact: $artifact" >&2
     source $artifact
     return 0
 end
 
-echo 'aliasc: no artifact available; aliases are not loaded' >&2
+echo 'aliasc: no compiler and no artifact; aliases are not loaded (fish has no degraded parser)' >&2

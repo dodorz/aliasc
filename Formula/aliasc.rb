@@ -1,5 +1,5 @@
 class Aliasc < Formula
-  desc "Compile a small alias DSL into per-shell alias definitions (bash/zsh/fish/nushell/pwsh)"
+  desc "Compile aliases once for bash, zsh, fish, nushell, PowerShell and cmd"
   homepage "https://github.com/dodorz/aliasc"
   version "0.3.0"
   license "MIT"
@@ -59,30 +59,35 @@ class Aliasc < Formula
 
   def caveats
     <<~EOS
-      Alias sources live in ~/.config/alias (plus optional alias.local and
-      ShortcutMap.yaml beside it); create one to get started.
+      aliasc reads one source file, ~/.config/alias (or $ALIAS_FILE), and
+      compiles it into native startup code per shell. Optional extra inputs:
+      alias.local beside the source (machine-local overrides) and
+      ~/.config/ShortcutMap.yaml (paths, SSH port forwards, custom aliases).
 
-      Activate aliasc by adding ONE line to your shell profile. `aliasc` is on
-      PATH, so the line never mentions libexec:
+      Create the source, then add ONE activation line to your profile. aliasc is
+      on PATH, so the line never needs the libexec path:
 
-        bash:
-          eval "$(aliasc init bash)"
-        zsh:
-          eval "$(aliasc init zsh)"
-        fish:
-          aliasc init fish | source
-        nushell (config.nu, after running `aliasc init nu` once):
-          source #{opt_libexec}/alias.nu
-        PowerShell ($PROFILE):
-          Invoke-Expression (& aliasc init pwsh)
-        cmd.exe + Clink (once, rerun after editing the alias source):
-          aliasc init cmd > "%LOCALAPPDATA%\clink\aliasc.lua"
+        bash:        eval "$(aliasc init bash)"
+        zsh:         eval "$(aliasc init zsh)"
+        sh/dash:     eval "$(aliasc init posix)"
+        fish:        aliasc init fish | source
+        PowerShell:  Invoke-Expression (& aliasc init pwsh)
+        cmd+Clink:   aliasc init cmd > "%LOCALAPPDATA%\clink\aliasc.lua"
 
-      The dispatcher scripts under #{opt_libexec} still work and are what the
-      release bundle uses:
-          . #{opt_libexec}/alias.sh
-          source #{opt_libexec}/alias.fish
-          source #{opt_libexec}/alias.nu
+      nushell resolves `source` at parse time, so it cannot eval generated
+      code. Run `aliasc init nu` once, then in config.nu:
+        source ~/.cache/aliasc/alias.nu
+
+      The compiled artifact lives in the cache directory
+      (${XDG_CACHE_HOME:-~/.cache}/aliasc) and is refreshed automatically when
+      the source, the compiler, or the target context changes. Set
+      ALIASC_CACHE_DIR to move it.
+
+      The dispatcher scripts under #{opt_libexec} are for release-bundle
+      installs; Homebrew users do not need them:
+        . #{opt_libexec}/alias.sh
+        source #{opt_libexec}/alias.fish
+        source #{opt_libexec}/alias.nu
     EOS
   end
 

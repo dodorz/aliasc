@@ -655,7 +655,7 @@ fn definition(name: String, body: String, span: SourceSpan) -> RawDefinition {
     }
 }
 
-/// Quote a literal as an Alias DSL double-quoted argument.
+/// Quote a literal as an alias DSL double-quoted argument.
 ///
 /// ShortcutMap values are data, not DSL. Escaping here prevents a path from
 /// accidentally introducing DSL syntax.

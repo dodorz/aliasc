@@ -1,4 +1,9 @@
 #!/usr/bin/env pwsh
+# aliasc-rebuild.ps1 - recompile an artifact only when its manifest says it is stale.
+#
+# Wraps aliasc-status.ps1 (freshness check) and `aliasc compile` (the actual
+# compile) so editor hooks, CI steps and scheduled tasks can refresh a cache
+# without parsing the manifest themselves. -Force always recompiles.
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)][ValidateSet('posix','bash','zsh','fish','nu','powershell','pwsh','cmd')][string]$Shell,

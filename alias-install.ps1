@@ -1,12 +1,26 @@
 #!/usr/bin/env pwsh
 # alias-install.ps1 - install the aliasc glue from a Windows release bundle.
 #
-# Copies the compiler and the PowerShell activator into one directory, then
-# prints (or appends) the line to add to $PROFILE.
+# Copies the compiler (unless -NoCompiler) and the glue scripts into one
+# directory, then prints the line to add to $PROFILE. With -Profile the block is
+# appended for you; -Uninstall reverses both steps.
 #
 # Usage:
 #   .\alias-install.ps1 [-Shell pwsh|powershell] [-Dir PATH] [-Profile FILE]
 #                       [-NoCompiler] [-Uninstall] [-Force] [-DryRun]
+#
+# Parameters:
+#   -Shell        pwsh (PowerShell 7+) or powershell (5.1); default: the running edition
+#   -Dir          Install directory (default $XDG_DATA_HOME/aliasc or ~/.local/share/aliasc)
+#   -Profile      Append the activation block to this profile file
+#   -NoCompiler   Install the glue only; alias-fetch.sh downloads the compiler on first use
+#   -Uninstall    Remove the glue and, with -Profile, the activation block
+#   -Force        Overwrite an existing install
+#   -DryRun       Print what would happen without touching the filesystem
+#
+# Examples:
+#   .\alias-install.ps1 -Shell pwsh -Profile $PROFILE
+#   .\alias-install.ps1 -DryRun
 #
 # Exit status: 0 on success, 1 on any failure.
 

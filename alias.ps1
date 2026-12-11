@@ -1,19 +1,20 @@
 #!/usr/bin/env pwsh
-# alias.ps1 - PowerShell / pwsh activator.
+# alias.ps1 - PowerShell 5.1 / 7+ activator.
 #
-# Responsibility: put the generated aliases into the CURRENT PowerShell session.
+# Loads the compiled definitions into the current PowerShell session. All the
+# work lives in the compiler: `aliasc init pwsh` refreshes the artifact when its
+# manifest is stale and prints the code that loads it, so this file only finds
+# the compiler and Invoke-Expressions that output.
 #
-# All the work now lives in the compiler: `aliasc init pwsh` refreshes the
-# artifact (manifest freshness check + recompile) and prints the code that
-# loads it, so this file only finds the compiler and Invoke-Expressions that
-# output.
+# Compiler search order: ALIASC_BINARY, `aliasc` on PATH (scoop, cargo), the copy
+# beside this file (release bundle), then the bundled fetcher through `sh`
+# (Git for Windows and WSL provide it). Without a compiler the last good artifact
+# is reused; with neither, alias-fallback.ps1 parses the DSL.
 #
-# Compiler search order: ALIASC_BINARY, `aliasc` on PATH (scoop, winget, cargo),
-# the copy beside this file (release bundle), then the bundled fetcher through
-# `sh` (Git for Windows and WSL provide it). When no compiler can be reached,
-# alias-fallback.ps1 keeps a degraded set of aliases available.
+# PowerShell definitions are a Windows target only (ALIASC_PLATFORM selects it);
+# the compiler refuses to emit pwsh code for a Linux or macOS target.
 #
-# Install from $PROFILE:
+# Activate from $PROFILE:
 #   . /path/to/aliasc/alias.ps1
 
 if ($env:ALIASDSL_NOLOAD -eq '1') { return }
@@ -70,7 +71,7 @@ if (-not $binary) {
     if ($sh -and (Test-Path -LiteralPath $fetcher -PathType Leaf)) {
         $binary = (& $sh.Source $fetcher --print-binary-path 2>$null | Select-Object -First 1)
         if (-not $binary -or -not (Test-Path -LiteralPath $binary -PathType Leaf)) {
-            Write-AliascError 'compiler not cached; fetching'
+            Write-AliascError 'compiler is not cached; fetching it now'
             & $sh.Source $fetcher > $null 2>&1
             $binary = (& $sh.Source $fetcher --print-binary-path 2>$null | Select-Object -First 1)
         }
@@ -84,7 +85,7 @@ if ($binary -and (Test-Path -LiteralPath $binary -PathType Leaf)) {
     if ($platformName -ne 'windows') {
         # Not something to work around: the backend genuinely has no non-Windows
         # powershell target (see backend::generate).
-        Write-AliascError 'powershell/pwsh aliases require a windows target; set ALIASC_PLATFORM=windows or skip this activator'
+        Write-AliascError 'powershell/pwsh definitions need a Windows target; set ALIASC_PLATFORM=windows or skip this activator'
     } else {
         # stderr stays visible: compile notes and DSL diagnostics belong there.
         $output = & $binary init $shellName --platform $platformName --source $sourceFile --cache-dir $cacheDir | Out-String
@@ -99,7 +100,7 @@ if (-not $loaded) {
     # Degraded mode: reuse the last good artifact before parsing the DSL.
     $artifact = Join-Path $cacheDir "alias.$shellName.ps1"
     if (Test-Path -LiteralPath $artifact -PathType Leaf) {
-        Write-AliascError "init failed; reusing $artifact"
+        Write-AliascError "refresh failed; dot-sourcing the last good artifact: $artifact"
         . $artifact
         $loaded = $true
     }
@@ -108,10 +109,10 @@ if (-not $loaded) {
 if (-not $loaded) {
     $fallback = Join-Path $libDir 'alias-fallback.ps1'
     if (Test-Path -LiteralPath $fallback -PathType Leaf) {
-        Write-AliascError 'no artifact available; using the PowerShell fallback'
+        Write-AliascError 'no compiler and no artifact; using the degraded PowerShell parser (alias-fallback.ps1)'
         . $fallback
         Invoke-AliascFallbackLoad
     } else {
-        Write-AliascError 'no artifact available and no fallback is installed'
+        Write-AliascError 'no compiler, no artifact, and no fallback; aliases are not loaded'
     }
 }

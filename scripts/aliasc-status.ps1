@@ -1,4 +1,10 @@
 #!/usr/bin/env pwsh
+# aliasc-status.ps1 - report whether a compiled artifact is still fresh.
+#
+# Compares the artifact and its <output>.manifest.json against the target
+# context, the compiler's mtime, and the tracked input mtimes/sizes. Prints the
+# reasons and exits 1 when stale; exits 0 when fresh. -Quiet suppresses output
+# and only reports through the exit status.
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)][ValidateSet('posix','bash','zsh','fish','nu','powershell','pwsh','cmd')][string]$Shell,
