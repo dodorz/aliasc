@@ -85,7 +85,7 @@ dispatcher（`alias.fish` / `alias.nu`）；PowerShell 使用 `alias.ps1` 和
 `alias-fallback.ps1`。
 
 ```sh
-VER=0.3.0                      # 与发布 tag 一致
+VER=0.4.0                      # 与发布 tag 一致
 DIR="${XDG_DATA_HOME:-$HOME/.local/share}/aliasc"
 mkdir -p "$DIR"
 tmp=$(mktemp)

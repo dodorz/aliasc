@@ -1,21 +1,21 @@
 {
     "$schema": "https://raw.githubusercontent.com/ScoopInstaller/Scoop/master/schema.json",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "description": "One alias source, compiled into native startup definitions for bash, zsh, fish, nushell, PowerShell and cmd",
     "homepage": "https://github.com/dodorz/aliasc",
     "license": "MIT",
     "architecture": {
         "32bit": {
-            "url": "https://github.com/dodorz/aliasc/releases/download/0.3.0/aliasc-i686-pc-windows-msvc.zip",
-            "hash": "9adc22f1e4409856724acda92bc7cb259251fdcdc5d2a7b58823ffca175aabe1"
+            "url": "https://github.com/dodorz/aliasc/releases/download/0.4.0/aliasc-i686-pc-windows-msvc.zip",
+            "hash": "3d471a47bbfb2aebd2951a7029a9d06df637d212d6c5e6f09d39cc51e4dd1165"
         },
         "64bit": {
-            "url": "https://github.com/dodorz/aliasc/releases/download/0.3.0/aliasc-x86_64-pc-windows-msvc.zip",
-            "hash": "f430131bcefcb1c68c5be93c0f0a1a7b9d560ba2cfd9575aa747c951af82d9be"
+            "url": "https://github.com/dodorz/aliasc/releases/download/0.4.0/aliasc-x86_64-pc-windows-msvc.zip",
+            "hash": "39b311dcea706b5766ffc4d25f8662ff0d4553ddbe2263bdf2961f28bdd61693"
         },
         "arm64": {
-            "url": "https://github.com/dodorz/aliasc/releases/download/0.3.0/aliasc-aarch64-pc-windows-msvc.zip",
-            "hash": "3b70721a117f3f3a1841ceb1faa35cdff7220cb11e824cfde5e8fd6a54f00193"
+            "url": "https://github.com/dodorz/aliasc/releases/download/0.4.0/aliasc-aarch64-pc-windows-msvc.zip",
+            "hash": "b6a48151b68020c5f6072befb3ef89de9d472563ac9802ae690bc51fcd4fd5bc"
         }
     },
     "bin": "aliasc.exe",

@@ -90,7 +90,7 @@ fish and nushell add their own dispatcher (`alias.fish` / `alias.nu`);
 PowerShell uses `alias.ps1` + `alias-fallback.ps1`.
 
 ```sh
-VER=0.3.0                      # match the release tag
+VER=0.4.0                      # match the release tag
 DIR="${XDG_DATA_HOME:-$HOME/.local/share}/aliasc"
 mkdir -p "$DIR"
 tmp=$(mktemp)

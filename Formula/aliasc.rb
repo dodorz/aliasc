@@ -1,7 +1,7 @@
 class Aliasc < Formula
   desc "Compile aliases once for bash, zsh, fish, nushell, PowerShell and cmd"
   homepage "https://github.com/dodorz/aliasc"
-  version "0.3.0"
+  version "0.4.0"
   license "MIT"
 
   livecheck do
@@ -15,16 +15,16 @@ class Aliasc < Formula
   # The class-level URL doubles as the fallback brew requires so the formula
   # parses on every platform combination; unsupported ones bail in #install.
   url "https://github.com/dodorz/aliasc/releases/download/#{version}/aliasc-x86_64-unknown-linux-gnu.zip"
-  sha256 "53e0624ebfe565ff22ada3bce914cce429b76fc84c7bfaf4841f779187724af5"
+  sha256 "0dcd964e17f49017bf5bc98e1417fe7cf39a7dbe6717dfec7f9a70b6ba15c136"
 
   on_macos do
     on_arm do
       url "https://github.com/dodorz/aliasc/releases/download/#{version}/aliasc-aarch64-apple-darwin.zip"
-      sha256 "a17d46d00cfc5253c26a21557b5110d488044a465d03b9d63497fb443f140eb3"
+      sha256 "270d0ff74a343b910d11ccf50b9baeb6fb577c9d8e4513d0a5f0e5280aa1ee87"
     end
     on_intel do
       url "https://github.com/dodorz/aliasc/releases/download/#{version}/aliasc-x86_64-apple-darwin.zip"
-      sha256 "f5e91cc252756818221c996b02910f2442a229c71e642a47f29ba5aaa0d459ad"
+      sha256 "8979436b269e9c00a80c3bf3160789bc8b82e831c051d704f095fc1192023121"
     end
   end
 
