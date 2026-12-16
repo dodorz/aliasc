@@ -8,7 +8,7 @@
 
 use crate::{
     dsl::{Diagnostic, RawDefinition, SourceSpan},
-    ssh_config::{self, SshConfig, SshConfigLoad},
+    ssh_config::{self, SshConfig, SshConfigLoad, SshHost},
     CompileOptions,
 };
 use serde::Deserialize;
@@ -182,19 +182,33 @@ struct ForwardHandler;
 #[serde(untagged)]
 enum ForwardSection {
     Detailed(ForwardDetailed),
-    Apps(BTreeMap<String, ForwardSpec>),
+    Ports(BTreeMap<String, ForwardSpec>),
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ForwardDetailed {
     #[serde(default)]
-    hosts: Option<HostSelection>,
+    host: HostFilter,
     #[serde(default)]
-    exclude_hosts: Vec<String>,
+    port: BTreeMap<String, ForwardSpec>,
+}
+
+/// Host selection for the generated forwards.
+///
+/// `whitelist` starts the candidate set (default: every concrete SSH host),
+/// then `blacklist` and `blacklist_users` subtract from it. List entries and
+/// user patterns accept the same `*` / `?` wildcard syntax as SSH `Host`
+/// patterns; `whitelist` mapping keys must be exact names.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HostFilter {
     #[serde(default)]
-    exclude_users: Vec<String>,
-    apps: BTreeMap<String, ForwardSpec>,
+    whitelist: Option<HostSelection>,
+    #[serde(default)]
+    blacklist: Vec<String>,
+    #[serde(default)]
+    blacklist_users: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -291,20 +305,20 @@ fn expand_forward(
             return output;
         }
     };
-    let (selection, exclude_hosts, exclude_users, apps) = match section {
+    let (selection, blacklist, blacklist_users, ports) = match section {
         ForwardSection::Detailed(detailed) => (
-            detailed.hosts,
-            detailed.exclude_hosts,
-            detailed.exclude_users,
-            detailed.apps,
+            detailed.host.whitelist,
+            detailed.host.blacklist,
+            detailed.host.blacklist_users,
+            detailed.port,
         ),
-        ForwardSection::Apps(apps) => (None, Vec::new(), Vec::new(), apps),
+        ForwardSection::Ports(ports) => (None, Vec::new(), Vec::new(), ports),
     };
 
-    if apps.is_empty() {
+    if ports.is_empty() {
         output.diagnostics.push(Diagnostic::warning(
             context.span(),
-            "ShortcutMap Forward has no apps",
+            "ShortcutMap Forward has no port definitions",
             Vec::new(),
         ));
         return output;
@@ -314,8 +328,8 @@ fn expand_forward(
         context,
         ssh,
         selection.as_ref(),
-        &exclude_hosts,
-        &exclude_users,
+        &blacklist,
+        &blacklist_users,
         &mut output.diagnostics,
     );
     if hosts.is_empty() {
@@ -328,11 +342,11 @@ fn expand_forward(
     }
 
     let mut generated = HashSet::new();
-    for (app, spec) in &apps {
+    for (app, spec) in &ports {
         if !valid_fragment(app) {
             output.diagnostics.push(Diagnostic::error(
                 context.span(),
-                format!("ShortcutMap Forward app `{app}` is not a valid alias fragment"),
+                format!("ShortcutMap Forward port entry `{app}` is not a valid alias fragment"),
                 Vec::new(),
             ));
             continue;
@@ -341,7 +355,7 @@ fn expand_forward(
         if parts.remote_port == 0 || parts.local_port == 0 {
             output.diagnostics.push(Diagnostic::error(
                 context.span(),
-                format!("ShortcutMap Forward app `{app}` has an invalid port"),
+                format!("ShortcutMap Forward port entry `{app}` has an invalid port"),
                 Vec::new(),
             ));
             continue;
@@ -349,7 +363,7 @@ fn expand_forward(
         if parts.bind.is_some_and(invalid_address) {
             output.diagnostics.push(Diagnostic::error(
                 context.span(),
-                format!("ShortcutMap Forward app `{app}` has an invalid bind address"),
+                format!("ShortcutMap Forward port entry `{app}` has an invalid bind address"),
                 Vec::new(),
             ));
             continue;
@@ -357,7 +371,7 @@ fn expand_forward(
         if invalid_address(parts.remote_host) {
             output.diagnostics.push(Diagnostic::error(
                 context.span(),
-                format!("ShortcutMap Forward app `{app}` has an invalid remote host"),
+                format!("ShortcutMap Forward port entry `{app}` has an invalid remote host"),
                 Vec::new(),
             ));
             continue;
@@ -408,33 +422,45 @@ fn select_hosts(
     context: &ShortcutContext<'_>,
     ssh: &SshConfig,
     selection: Option<&HostSelection>,
-    exclude_hosts: &[String],
-    exclude_users: &[String],
+    blacklist: &[String],
+    blacklist_users: &[String],
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Vec<SelectedHost> {
     let mut candidates = Vec::new();
     match selection {
         None => {
             for host in &ssh.hosts {
-                candidates.push(SelectedHost {
-                    ssh_name: host.ssh_name.clone(),
-                    alias_name: host.alias_name.clone(),
-                    user: host.user.clone(),
-                });
+                candidates.push(selected_host(host));
             }
         }
         Some(HostSelection::Names(names)) => {
             for name in names {
+                if has_wildcard(name) {
+                    let before = candidates.len();
+                    for host in &ssh.hosts {
+                        if host_matches(name, &host.ssh_name)
+                            || host_matches(name, &host.alias_name)
+                        {
+                            candidates.push(selected_host(host));
+                        }
+                    }
+                    if candidates.len() == before {
+                        diagnostics.push(Diagnostic::warning(
+                            context.span(),
+                            format!(
+                                "ShortcutMap Forward whitelist pattern `{name}` matches no SSH host"
+                            ),
+                            Vec::new(),
+                        ));
+                    }
+                    continue;
+                }
                 if let Some(host) = ssh
                     .hosts
                     .iter()
                     .find(|host| host.ssh_name.eq_ignore_ascii_case(name))
                 {
-                    candidates.push(SelectedHost {
-                        ssh_name: host.ssh_name.clone(),
-                        alias_name: host.alias_name.clone(),
-                        user: host.user.clone(),
-                    });
+                    candidates.push(selected_host(host));
                 } else if let Some(alias_name) = ssh_config::alias_fragment(name) {
                     candidates.push(SelectedHost {
                         ssh_name: name.clone(),
@@ -452,6 +478,16 @@ fn select_hosts(
         }
         Some(HostSelection::Aliases(aliases)) => {
             for (ssh_name, alias_name) in aliases {
+                if has_wildcard(ssh_name) {
+                    diagnostics.push(Diagnostic::error(
+                        context.span(),
+                        format!(
+                            "ShortcutMap Forward host alias mapping key `{ssh_name}` must be an exact SSH name, not a wildcard"
+                        ),
+                        Vec::new(),
+                    ));
+                    continue;
+                }
                 if !valid_fragment(alias_name) {
                     diagnostics.push(Diagnostic::error(
                         context.span(),
@@ -478,7 +514,7 @@ fn select_hosts(
     let mut seen_hosts = HashSet::new();
     let mut alias_owners: BTreeMap<String, String> = BTreeMap::new();
     for host in candidates {
-        if exclude_hosts.iter().any(|pattern| {
+        if blacklist.iter().any(|pattern| {
             host_matches(pattern, &host.ssh_name) || host_matches(pattern, &host.alias_name)
         }) {
             continue;
@@ -486,7 +522,11 @@ fn select_hosts(
         if host
             .user
             .as_deref()
-            .is_some_and(|user| exclude_users.iter().any(|excluded| excluded == user))
+            .is_some_and(|user| {
+                blacklist_users
+                    .iter()
+                    .any(|pattern| host_matches(pattern, user))
+            })
         {
             continue;
         }
@@ -521,6 +561,18 @@ fn select_hosts(
 
 fn host_matches(pattern: &str, value: &str) -> bool {
     ssh_config::wildcard_match(&pattern.to_ascii_lowercase(), &value.to_ascii_lowercase())
+}
+
+fn has_wildcard(value: &str) -> bool {
+    value.contains('*') || value.contains('?')
+}
+
+fn selected_host(host: &SshHost) -> SelectedHost {
+    SelectedHost {
+        ssh_name: host.ssh_name.clone(),
+        alias_name: host.alias_name.clone(),
+        user: host.user.clone(),
+    }
 }
 
 fn valid_fragment(value: &str) -> bool {
@@ -847,7 +899,7 @@ mod tests {
     fn forward_detailed_form_selects_hosts_and_bind_address() {
         let ssh = ssh_config(&[("mac", "Mac"), ("ecs", "Ecs")]);
         let output = forward_output(
-            "hosts:\n  mac: Mac\n  ecs: ECS\napps:\n  Syncthing:\n    port: 8384\n    bind: 0.0.0.0\n",
+            "host:\n  whitelist:\n    mac: Mac\n    ecs: ECS\nport:\n  Syncthing:\n    port: 8384\n    bind: 0.0.0.0\n",
             &ssh,
         );
         let names = output
@@ -869,10 +921,76 @@ mod tests {
     }
 
     #[test]
+    fn forward_host_filter_and_port_section_expand_whitelist_and_blacklist() {
+        let ssh = ssh_config(&[("mac", "Mac"), ("ecs", "Ecs"), ("github.com", "GithubCom")]);
+        let output = forward_output(
+            "host:\n  whitelist: [mac, ecs]\n  blacklist: [\"e*\"]\nport:\n  Syncthing:\n    port: 8384\n    local_port: 18384\n  VNC: 5900\n",
+            &ssh,
+        );
+        let names = output
+            .definitions
+            .iter()
+            .map(|definition| definition.name.as_str())
+            .collect::<Vec<_>>();
+        // mac remains; ecs is whitelisted and then dropped by the blacklist.
+        assert_eq!(names, vec!["ForwardMacSyncthing", "ForwardMacVNC"]);
+        let syncthing = output
+            .definitions
+            .iter()
+            .find(|definition| definition.name == "ForwardMacSyncthing")
+            .unwrap();
+        assert_eq!(
+            syncthing.body,
+            "ssh -N -o ExitOnForwardFailure=yes -L \"18384:127.0.0.1:8384\" \"mac\""
+        );
+        assert!(output.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn forward_host_filter_accepts_an_alias_mapping() {
+        let ssh = ssh_config(&[("mac", "Mac")]);
+        let output = forward_output(
+            "host:\n  whitelist:\n    mac: MyMac\nport:\n  Syncthing: 8384\n",
+            &ssh,
+        );
+        assert_eq!(output.definitions[0].name, "ForwardMyMacSyncthing");
+        assert!(output.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn forward_whitelist_supports_wildcards() {
+        let ssh = ssh_config(&[("mac", "Mac"), ("macbook", "Macbook"), ("ecs", "Ecs")]);
+        let output = forward_output(
+            "host:\n  whitelist: [\"mac*\"]\nport:\n  Syncthing: 8384\n",
+            &ssh,
+        );
+        let names = output
+            .definitions
+            .iter()
+            .map(|definition| definition.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, vec!["ForwardMacSyncthing", "ForwardMacbookSyncthing"]);
+        assert!(output.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn forward_rejects_wildcards_in_whitelist_mapping_keys() {
+        let ssh = ssh_config(&[("mac", "Mac")]);
+        let output = forward_output(
+            "host:\n  whitelist:\n    \"mac*\": Mac\nport:\n  Syncthing: 8384\n",
+            &ssh,
+        );
+        assert!(output
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("exact SSH name")));
+    }
+
+    #[test]
     fn forward_supports_different_local_and_remote_ports() {
         let ssh = ssh_config(&[("mac", "Mac")]);
         let output = forward_output(
-            "apps:\n  Syncthing:\n    remote_port: 8384\n    local_port: 18384\n    remote_host: 192.168.1.10\n",
+            "port:\n  Syncthing:\n    remote_port: 8384\n    local_port: 18384\n    remote_host: 192.168.1.10\n",
             &ssh,
         );
         assert_eq!(output.definitions.len(), 1);
@@ -888,7 +1006,7 @@ mod tests {
     fn forward_excludes_hosts_by_pattern() {
         let ssh = ssh_config(&[("mac", "Mac"), ("ecs", "Ecs")]);
         let output = forward_output(
-            "exclude_hosts: [\"e*\"]\napps:\n  Syncthing: 8384\n",
+            "host:\n  blacklist: [\"e*\"]\nport:\n  Syncthing: 8384\n",
             &ssh,
         );
         assert_eq!(output.definitions.len(), 1);
@@ -902,7 +1020,7 @@ mod tests {
             ("github.com", "GithubCom", Some("git")),
         ]);
         let output = forward_output(
-            "exclude_users: [git]\napps:\n  Syncthing: 8384\n",
+            "host:\n  blacklist_users: [git]\nport:\n  Syncthing: 8384\n",
             &ssh,
         );
         assert_eq!(output.definitions.len(), 1);

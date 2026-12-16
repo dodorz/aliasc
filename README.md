@@ -375,11 +375,15 @@ aliases:                       # free-form DSL escape hatch
   Custom: printf custom
 
 Forward:                       # reads Host entries from ~/.ssh/config
-  Syncthing: 8384              # → ForwardMacSyncthing = ssh -N -L 8384:… mac
-  apps:
+  host:
+    whitelist: [mac, "*.lan"]  # default: every concrete Host; * and ? allowed
+    blacklist: ["*.corp"]
+    blacklist_users: [git]
+  port:
     Jellyfin:
       remote_port: 8096
       local_port: 18096
+    VNC: 5900                  # a bare number is the shorthand form
 ```
 
 Details:
@@ -389,11 +393,21 @@ Details:
   backslashes.
 - `aliases` values are DSL bodies, not quoted data.
 - `Forward` generates `ssh -N -o ExitOnForwardFailure=yes -L … <host>` for each
-  selected SSH host. By default every concrete `Host` from
-  `~/.ssh/config` is selected (`*`, `?`, `!` entries are skipped); `hosts:`
-  narrows the set (a list of names, or `ssh-name: name-fragment` mapping),
-  `exclude_hosts` / `exclude_users` filter it, and `apps` may be a port or an
-  object with `port`/`remote_port`, `local_port`, `bind`, `remote_host`.
+  selected SSH host. By default every concrete `Host` from `~/.ssh/config` is
+  selected (`*`, `?`, `!` entries are skipped). `host.whitelist` starts the
+  candidate set from the names or glob patterns (`*`, `?`) it contains;
+  `host.blacklist` then removes matching hosts, and `host.blacklist_users`
+  removes hosts whose SSH `User` matches a pattern. Whitelist and host
+  blacklist entries match against both the SSH name and the alias fragment, and
+  the final set is `whitelist - blacklist` (or `all hosts - blacklist` when
+  `whitelist` is omitted).
+- `host.whitelist` also accepts an `ssh-name: name-fragment` mapping. That is
+  an exact-name override for the generated alias prefix: `mac.lan: Mac` makes
+  `ForwardMacSyncthing` instead of the default `ForwardMacLanSyncthing`. Mapping
+  keys must be exact names, not wildcards.
+- `port` maps each software name to a port, or to an object with
+  `port`/`remote_port`, `local_port`, `bind`, `remote_host`. A bare mapping
+  (`Forward: {Syncthing: 8384}`) is shorthand for every host with no filters.
   Generated names are `Forward<HostFragment><App>` (`github.com` → `GithubCom`).
 - A definition with the same name in the source or `alias.local` wins.
 - The file and the SSH config files it reads are tracked inputs, so changes

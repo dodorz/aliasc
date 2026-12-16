@@ -346,11 +346,15 @@ aliases:                       # 自由 DSL 通道
   Custom: printf custom
 
 Forward:                       # 读取 ~/.ssh/config 的 Host 条目
-  Syncthing: 8384              # → ForwardMacSyncthing = ssh -N -L 8384:… mac
-  apps:
+  host:
+    whitelist: [mac, "*.lan"]  # 默认选中所有具体 Host，支持 * 和 ?
+    blacklist: ["*.corp"]
+    blacklist_users: [git]
+  port:
     Jellyfin:
       remote_port: 8096
       local_port: 18096
+    VNC: 5900                  # 直接写端口号是简写形式
 ```
 
 细节：
@@ -360,11 +364,18 @@ Forward:                       # 读取 ~/.ssh/config 的 Host 条目
 - `aliases` 的值是 DSL body，不是被引用的数据。
 - `Forward` 为选中的每个 SSH 主机生成
   `ssh -N -o ExitOnForwardFailure=yes -L … <host>`。默认选中 `~/.ssh/config` 中
-  所有具体 `Host`（含 `*`、`?`、`!` 的条目会跳过）；`hosts:` 缩小范围（名字列表，
-  或 `ssh 名: 名字片段` 映射），`exclude_hosts` / `exclude_users` 过滤，`apps`
-  的值可以是端口，也可以是带 `port`/`remote_port`、`local_port`、`bind`、
-  `remote_host` 的对象。生成的名字是 `Forward<HostFragment><App>`（`github.com`
-  → `GithubCom`）。
+  所有具体 `Host`（含 `*`、`?`、`!` 的条目会跳过）。`host.whitelist` 用给定的
+  名字或通配符（`*`、`?`）生成候选集；`host.blacklist` 再排除匹配的主机，
+  `host.blacklist_users` 排除 SSH `User` 匹配的主机。白名单和主机黑名单都同时
+  匹配 SSH 名和名字片段，最终结果是 `whitelist - blacklist`（省略 `whitelist`
+  时就是 `所有主机 - blacklist`）。
+- `host.whitelist` 还支持 `ssh 名: 名字片段` 映射。它只是针对精确 SSH 名的
+  生成名前缀覆盖：`mac.lan: Mac` 会生成 `ForwardMacSyncthing`，而不是默认的
+  `ForwardMacLanSyncthing`。映射的键必须是精确名字，不能是通配符。
+- `port` 把每个软件名映射到端口号，或映射到带
+  `port`/`remote_port`、`local_port`、`bind`、`remote_host` 的对象。直接写
+  `Forward: {Syncthing: 8384}` 是对所有主机、不带过滤的简写。生成的名字是
+  `Forward<HostFragment><App>`（`github.com` → `GithubCom`）。
 - 同名定义若出现在源文件或 `alias.local` 中，以它们为准。
 - 该文件及它读取的 SSH 配置都会成为被跟踪输入，变化会触发重新编译。
   `--shortcut-map PATH` 覆盖查找路径，`--no-shortcut-map` 完全关闭。

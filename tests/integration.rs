@@ -720,7 +720,7 @@ fn shortcut_map_reports_invalid_entries_and_unknown_sections() {
 fn forward_compiles_ssh_config_hosts_and_tracks_dependencies() {
     let d=tempdir().unwrap(); let source=d.path().join("alias"); let shortcut=d.path().join("ShortcutMap.yaml"); let ssh=d.path().join("ssh_config"); let output=d.path().join("aliases.sh");
     fs::write(&source,"[Common]\nplain=printf plain\n").unwrap();
-    fs::write(&shortcut,"Forward:\n  exclude_users: [git]\n  apps:\n    Syncthing: 8384\n").unwrap();
+    fs::write(&shortcut,"Forward:\n  host:\n    blacklist_users: [git]\n  port:\n    Syncthing: 8384\n").unwrap();
     fs::write(&ssh,"Host *\nHost mac\nHost ecs\nHost github.com\n    User git\n").unwrap();
     let result=std::process::Command::new(env!("CARGO_BIN_EXE_aliasc"))
         .args(["compile","--shell","posix","--platform","linux","--source"])
@@ -745,6 +745,32 @@ fn forward_compiles_ssh_config_hosts_and_tracks_dependencies() {
     let expected=fs::canonicalize(&ssh).unwrap_or_else(|_|ssh.clone());
     let tracked=manifest["inputs"].as_array().expect("manifest inputs");
     assert!(tracked.iter().any(|input|input["path"].as_str().and_then(|path|fs::canonicalize(path).ok()).is_some_and(|path|path==expected)),"{}",manifest);
+}
+
+#[test]
+fn forward_host_filters_and_port_section_drive_generated_aliases() {
+    let d=tempdir().unwrap(); let source=d.path().join("alias"); let shortcut=d.path().join("ShortcutMap.yaml"); let ssh=d.path().join("ssh_config"); let output=d.path().join("aliases.sh");
+    fs::write(&source,"[Common]\nplain=printf plain\n").unwrap();
+    fs::write(&shortcut,"Forward:\n  host:\n    whitelist: [mac, ecs]\n    blacklist: [\"e*\"]\n  port:\n    Syncthing:\n      port: 8384\n      local_port: 18384\n    VNC: 5900\n").unwrap();
+    fs::write(&ssh,"Host *\nHost mac\nHost ecs\nHost github.com\n").unwrap();
+    let result=std::process::Command::new(env!("CARGO_BIN_EXE_aliasc"))
+        .args(["compile","--shell","posix","--platform","linux","--source"])
+        .arg(&source)
+        .arg("--shortcut-map").arg(&shortcut)
+        .arg("--no-local")
+        .arg("--output").arg(&output)
+        .env("ALIASC_SSH_CONFIG",&ssh)
+        .output()
+        .unwrap();
+    assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));
+    let generated=fs::read_to_string(&output).unwrap();
+    // whitelist selects mac and ecs, then blacklist drops ecs.
+    assert!(generated.contains("ForwardMacSyncthing() {"));
+    assert!(generated.contains("'18384:127.0.0.1:8384' 'mac'"));
+    assert!(generated.contains("ForwardMacVNC() {"));
+    assert!(generated.contains("'5900:127.0.0.1:5900' 'mac'"));
+    assert!(!generated.contains("ForwardEcsSyncthing"));
+    assert!(!generated.contains("ForwardGithubComSyncthing"));
 }
 
 #[test]
