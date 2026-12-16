@@ -1244,6 +1244,26 @@ fn cmd_backend_emits_a_clink_lua_hook() {
     assert!(manifest_text.contains("aliasc-runtime.cmd"));
 }
 
+/// PowerShell is an external dependency on Unix test runners (it ships with
+/// the macOS image but is not part of the Rust toolchain). It occasionally
+/// exits non-zero before running the script, with nothing on stderr. Retry
+/// once so a runner hiccup does not fail the whole matrix; if the retry also
+/// fails, the assertion prints both attempts' output.
+#[cfg(unix)]
+fn run_pwsh_with_retry(build: impl Fn() -> std::process::Command) -> std::process::Output {
+    let first = build().output().unwrap();
+    if first.status.success() {
+        return first;
+    }
+    eprintln!(
+        "pwsh attempt 1 exited with {:?}\nstdout:\n{}\nstderr:\n{}",
+        first.status,
+        String::from_utf8_lossy(&first.stdout),
+        String::from_utf8_lossy(&first.stderr)
+    );
+    build().output().unwrap()
+}
+
 #[cfg(unix)]
 #[test]
 fn powershell_fallback_parses_sections_first_available_and_env() {
@@ -1258,9 +1278,13 @@ fn powershell_fallback_parses_sections_first_available_and_env() {
         ". '{}'\nInvoke-AliascFallbackLoad\nhello\ncat hello\nsetv\n$env:ALPHA\nclean\nWrite-Output \"[$env:ALPHA]\"\n",
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("alias-fallback.ps1").display()
     )).unwrap();
-    let output=Command::new("pwsh").arg("-NoProfile").arg("-NonInteractive").arg("-File").arg(&script)
-        .env("HOME",root).env("ALIAS_FILE",&source).env("ALIASC_LOCAL_FILE",root.join("alias.local")).output().unwrap();
-    assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
+    let output=run_pwsh_with_retry(|| {
+        let mut command=Command::new("pwsh");
+        command.arg("-NoProfile").arg("-NonInteractive").arg("-File").arg(&script)
+            .env("HOME",root).env("ALIAS_FILE",&source).env("ALIASC_LOCAL_FILE",root.join("alias.local"));
+        command
+    });
+    assert!(output.status.success(),"pwsh exited with {:?}\nstdout:\n{}\nstderr:\n{}",output.status,String::from_utf8_lossy(&output.stdout),String::from_utf8_lossy(&output.stderr));
     let stdout=String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("hello"),"{stdout}");
     assert!(stdout.contains("one"),"SetEnv must export the variable: {stdout}");
@@ -1335,9 +1359,13 @@ fn powershell_dispatcher_loads_through_init() {
     fs::write(&source,"[Common]\nhello=echo hello\n").unwrap();
     let script=format!(". '{}'; hello",
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("alias.ps1").display());
-    let output=Command::new("pwsh").arg("-NoProfile").arg("-NonInteractive").arg("-Command").arg(&script)
-        .env("HOME",root).env("ALIAS_FILE",&source).env("ALIASC_BINARY",env!("CARGO_BIN_EXE_aliasc"))
-        .env("ALIASC_CACHE_DIR",root.join("cache")).env("ALIASC_PLATFORM","windows").output().unwrap();
-    assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
+    let output=run_pwsh_with_retry(|| {
+        let mut command=Command::new("pwsh");
+        command.arg("-NoProfile").arg("-NonInteractive").arg("-Command").arg(&script)
+            .env("HOME",root).env("ALIAS_FILE",&source).env("ALIASC_BINARY",env!("CARGO_BIN_EXE_aliasc"))
+            .env("ALIASC_CACHE_DIR",root.join("cache")).env("ALIASC_PLATFORM","windows");
+        command
+    });
+    assert!(output.status.success(),"pwsh exited with {:?}\nstdout:\n{}\nstderr:\n{}",output.status,String::from_utf8_lossy(&output.stdout),String::from_utf8_lossy(&output.stderr));
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(),"hello");
 }
