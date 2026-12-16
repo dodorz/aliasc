@@ -15,16 +15,16 @@ class Aliasc < Formula
   # The class-level URL doubles as the fallback brew requires so the formula
   # parses on every platform combination; unsupported ones bail in #install.
   url "https://github.com/dodorz/aliasc/releases/download/#{version}/aliasc-x86_64-unknown-linux-gnu.zip"
-  sha256 "0dcd964e17f49017bf5bc98e1417fe7cf39a7dbe6717dfec7f9a70b6ba15c136"
+  sha256 "44411974d1da442aa0793e8991b6cb7d8476e57c597e6130c1fd5dc1c477e570"
 
   on_macos do
     on_arm do
       url "https://github.com/dodorz/aliasc/releases/download/#{version}/aliasc-aarch64-apple-darwin.zip"
-      sha256 "270d0ff74a343b910d11ccf50b9baeb6fb577c9d8e4513d0a5f0e5280aa1ee87"
+      sha256 "11e09bb130440d1106eaa7740762fd7058b770f8672f53bcc47707094b84be5d"
     end
     on_intel do
       url "https://github.com/dodorz/aliasc/releases/download/#{version}/aliasc-x86_64-apple-darwin.zip"
-      sha256 "8979436b269e9c00a80c3bf3160789bc8b82e831c051d704f095fc1192023121"
+      sha256 "f1ae087f3013ba16731e19ec6868abd47e3594366556c839b79e9e69655efb00"
     end
   end
 

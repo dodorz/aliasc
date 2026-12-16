@@ -7,15 +7,15 @@
     "architecture": {
         "32bit": {
             "url": "https://github.com/dodorz/aliasc/releases/download/0.4.0/aliasc-i686-pc-windows-msvc.zip",
-            "hash": "3d471a47bbfb2aebd2951a7029a9d06df637d212d6c5e6f09d39cc51e4dd1165"
+            "hash": "a016aa4bee85f57527f3d2361e235da358a03a61bcc3d7e79546d5d198feecda"
         },
         "64bit": {
             "url": "https://github.com/dodorz/aliasc/releases/download/0.4.0/aliasc-x86_64-pc-windows-msvc.zip",
-            "hash": "39b311dcea706b5766ffc4d25f8662ff0d4553ddbe2263bdf2961f28bdd61693"
+            "hash": "f248368c53c694ce0ba6d166b6aeb939011bfcc36654857eea5161ecb9156d1b"
         },
         "arm64": {
             "url": "https://github.com/dodorz/aliasc/releases/download/0.4.0/aliasc-aarch64-pc-windows-msvc.zip",
-            "hash": "b6a48151b68020c5f6072befb3ef89de9d472563ac9802ae690bc51fcd4fd5bc"
+            "hash": "105f27127319f56c6cab15294836453849b56207146a1b01c48e70ccc8c897cf"
         }
     },
     "bin": "aliasc.exe",
