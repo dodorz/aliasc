@@ -368,14 +368,17 @@ Forward:                       # 读取 ~/.ssh/config 的 Host 条目
   名字或通配符（`*`、`?`）生成候选集；`host.blacklist` 再排除匹配的主机，
   `host.blacklist_users` 排除 SSH `User` 匹配的主机。白名单和主机黑名单都同时
   匹配 SSH 名和名字片段，最终结果是 `whitelist - blacklist`（省略 `whitelist`
-  时就是 `所有主机 - blacklist`）。
+  时就是 `所有主机 - blacklist`）。`whitelist`、`blacklist`、`blacklist_users`
+  也接受不带方括号的单个模式；旧名 `exclude_hosts`/`exclude_users` 仍按
+  `blacklist`/`blacklist_users` 读取。
 - `host.whitelist` 还支持 `ssh 名: 名字片段` 映射。它只是针对精确 SSH 名的
   生成名前缀覆盖：`mac.lan: Mac` 会生成 `ForwardMacSyncthing`，而不是默认的
   `ForwardMacLanSyncthing`。映射的键必须是精确名字，不能是通配符。
 - `port` 把每个软件名映射到端口号，或映射到带
   `port`/`remote_port`、`local_port`、`bind`、`remote_host` 的对象。直接写
   `Forward: {Syncthing: 8384}` 是对所有主机、不带过滤的简写。生成的名字是
-  `Forward<HostFragment><App>`（`github.com` → `GithubCom`）。
+  `Forward<HostFragment><App>`（`github.com` → `GithubCom`）。`Forward` 的值若
+  两种形状都不匹配，报错会指向真正出错的字段，而不是笼统的 enum 不匹配。
 - 同名定义若出现在源文件或 `alias.local` 中，以它们为准。
 - 该文件及它读取的 SSH 配置都会成为被跟踪输入，变化会触发重新编译。
   `--shortcut-map PATH` 覆盖查找路径，`--no-shortcut-map` 完全关闭。

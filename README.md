@@ -400,7 +400,10 @@ Details:
   removes hosts whose SSH `User` matches a pattern. Whitelist and host
   blacklist entries match against both the SSH name and the alias fragment, and
   the final set is `whitelist - blacklist` (or `all hosts - blacklist` when
-  `whitelist` is omitted).
+  `whitelist` is omitted). `whitelist`, `blacklist`, and `blacklist_users` also
+  accept a single bare pattern instead of a list, and the earlier key names
+  `exclude_hosts`/`exclude_users` are still read as `blacklist`/
+  `blacklist_users`.
 - `host.whitelist` also accepts an `ssh-name: name-fragment` mapping. That is
   an exact-name override for the generated alias prefix: `mac.lan: Mac` makes
   `ForwardMacSyncthing` instead of the default `ForwardMacLanSyncthing`. Mapping
@@ -409,6 +412,8 @@ Details:
   `port`/`remote_port`, `local_port`, `bind`, `remote_host`. A bare mapping
   (`Forward: {Syncthing: 8384}`) is shorthand for every host with no filters.
   Generated names are `Forward<HostFragment><App>` (`github.com` → `GithubCom`).
+  A `Forward` value that matches neither shape is reported against the field
+  that failed, not as an untyped enum mismatch.
 - A definition with the same name in the source or `alias.local` wins.
 - The file and the SSH config files it reads are tracked inputs, so changes
   trigger a recompile. `--shortcut-map PATH` overrides the lookup,

@@ -178,11 +178,34 @@ struct AliasesHandler;impl ShortcutHandler for AliasesHandler {
 
 struct ForwardHandler;
 
-#[derive(Deserialize)]
-#[serde(untagged)]
 enum ForwardSection {
     Detailed(ForwardDetailed),
     Ports(BTreeMap<String, ForwardSpec>),
+}
+
+/// Parse the `Forward` value without an untagged enum.
+///
+/// `serde` reports an untagged mismatch as "data did not match any variant of
+/// untagged enum ...", which hides the field that actually failed. Route the
+/// value to the variant whose shape it has and keep that variant's own error,
+/// so a stale key or a wrongly typed list names itself.
+fn parse_forward_section(value: &Value) -> Result<ForwardSection, String> {
+    let detailed = value.as_mapping().is_some_and(|mapping| {
+        mapping.iter().any(|(key, nested)| {
+            key.as_str()
+                .is_some_and(|key| key == "host" || key == "port")
+                && nested.is_mapping()
+        })
+    });
+    if detailed {
+        serde_yaml::from_value::<ForwardDetailed>(value.clone())
+            .map(ForwardSection::Detailed)
+            .map_err(|error| error.to_string())
+    } else {
+        serde_yaml::from_value::<BTreeMap<String, ForwardSpec>>(value.clone())
+            .map(ForwardSection::Ports)
+            .map_err(|error| error.to_string())
+    }
 }
 
 #[derive(Deserialize)]
@@ -203,12 +226,29 @@ struct ForwardDetailed {
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HostFilter {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "host_selection")]
     whitelist: Option<HostSelection>,
-    #[serde(default)]
+    #[serde(default, alias = "exclude_hosts", deserialize_with = "patterns")]
     blacklist: Vec<String>,
-    #[serde(default)]
+    #[serde(default, alias = "exclude_users", deserialize_with = "patterns")]
     blacklist_users: Vec<String>,
+}
+
+/// A pattern list that also accepts a single pattern written without brackets.
+fn patterns<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match OneOrMany::deserialize(deserializer)? {
+        OneOrMany::One(pattern) => vec![pattern],
+        OneOrMany::Many(patterns) => patterns,
+    })
 }
 
 #[derive(Deserialize)]
@@ -216,6 +256,25 @@ struct HostFilter {
 enum HostSelection {
     Names(Vec<String>),
     Aliases(BTreeMap<String, String>),
+}
+
+/// Host selection that also accepts a bare name as a one-element list.
+fn host_selection<'de, D>(deserializer: D) -> Result<Option<HostSelection>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        One(String),
+        Names(Vec<String>),
+        Aliases(BTreeMap<String, String>),
+    }
+    Ok(match Raw::deserialize(deserializer)? {
+        Raw::One(name) => Some(HostSelection::Names(vec![name])),
+        Raw::Names(names) => Some(HostSelection::Names(names)),
+        Raw::Aliases(aliases) => Some(HostSelection::Aliases(aliases)),
+    })
 }
 
 #[derive(Deserialize)]
@@ -294,12 +353,14 @@ fn expand_forward(
     ssh: &SshConfig,
 ) -> HandlerOutput {
     let mut output = HandlerOutput::default();
-    let section: ForwardSection = match serde_yaml::from_value(value.clone()) {
+    let section = match parse_forward_section(value) {
         Ok(section) => section,
         Err(error) => {
             output.diagnostics.push(Diagnostic::error(
                 context.span(),
-                format!("invalid ShortcutMap Forward: {error}"),
+                format!(
+                    "invalid ShortcutMap Forward: {error}; expected `App: port` entries or `port:`/`host:` sections"
+                ),
                 Vec::new(),
             ));
             return output;
@@ -1026,6 +1087,49 @@ mod tests {
         assert_eq!(output.definitions.len(), 1);
         assert_eq!(output.definitions[0].name, "ForwardMacSyncthing");
         assert!(output.diagnostics.is_empty());
+    }
+
+    /// Which field the parse error points at matters more than the failure
+    /// itself: the untagged message named neither the section nor the field.
+    #[test]
+    fn forward_parse_errors_name_the_offending_field() {
+        let ssh = ssh_config(&[("mac", "Mac")]);
+        let output = forward_output("host:\n  blocklist: [git]\nport:\n  Syncthing: 8384\n", &ssh);
+        let message = &output.diagnostics[0].message;
+        assert!(message.contains("invalid ShortcutMap Forward"), "{message}");
+        assert!(!message.contains("untagged enum"), "{message}");
+        assert!(message.contains("blocklist"), "{message}");
+    }
+
+    #[test]
+    fn forward_accepts_scalar_patterns_and_legacy_filter_keys() {
+        let ssh = ssh_config_with_users(&[
+            ("mac", "Mac", Some("macuser")),
+            ("tunnel-mac", "TunnelMac", Some("dodo")),
+            ("github.com", "GithubCom", Some("git")),
+        ]);
+        let output = forward_output(
+            "host:\n  exclude_hosts: tunnel-*\n  exclude_users: git\nport:\n  Syncthing: 8384\n",
+            &ssh,
+        );
+        let names = output
+            .definitions
+            .iter()
+            .map(|definition| definition.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, vec!["ForwardMacSyncthing"]);
+        assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    }
+
+    #[test]
+    fn forward_accepts_a_scalar_whitelist() {
+        let ssh = ssh_config(&[("mac", "Mac"), ("ecs", "Ecs")]);
+        let output = forward_output(
+            "host:\n  whitelist: mac\nport:\n  Syncthing: 8384\n",
+            &ssh,
+        );
+        assert_eq!(output.definitions[0].name, "ForwardMacSyncthing");
+        assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     }
 
     #[test]
